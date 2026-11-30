@@ -14,51 +14,84 @@ def _pem() -> str:
     ).decode()
 
 
-class _Stream:
-    def __init__(self, captured, method, url, headers, content):
-        captured.update(method=method, url=url, headers=headers or {}, content=content)
-        self.status_code = 200
-        self.headers = {"content-type": "application/json"}
+class _Upstream:
+    def __init__(self, status_code, headers, chunks):
+        self.status_code = status_code
+        self.headers = headers
+        self._chunks = chunks
+        self.closed = False
 
-    async def __aenter__(self):
-        return self
+    async def aiter_raw(self):
+        for chunk in self._chunks:
+            yield chunk
 
-    async def __aexit__(self, *_args):
-        return None
-
-    async def aread(self):
-        return b'{"items":[]}'
+    async def aclose(self):
+        self.closed = True
 
 
 class _Client:
-    def __init__(self, captured):
+    def __init__(self, captured, upstream):
         self.captured = captured
+        self.upstream = upstream
 
-    async def __aenter__(self):
-        return self
+    def build_request(self, method, url, headers=None, content=None, timeout=None):
+        self.captured.update(
+            method=method,
+            url=url,
+            headers=headers or {},
+            content=content,
+            timeout=timeout,
+        )
+        return object()
 
-    async def __aexit__(self, *_args):
-        return None
-
-    def stream(self, method, url, headers=None, content=None):
-        return _Stream(self.captured, method, url, headers, content)
+    async def send(self, _request, stream=False):
+        self.captured["stream"] = stream
+        return self.upstream
 
 
-def test_v2_catalog_strips_version_and_ignores_client_identity(client, monkeypatch):
+def _install(client, captured, upstream):
+    client.app.state.http_client = _Client(captured, upstream)
+
+
+def test_v2_catalog_strips_version_and_ignores_client_identity(client):
     captured = {}
-
-    def factory(**_kwargs):
-        return _Client(captured)
-
-    monkeypatch.setattr(proxy_module.httpx, "AsyncClient", factory)
+    upstream = _Upstream(200, {"content-type": "application/json"}, [b'{"items":[]}'])
+    _install(client, captured, upstream)
     response = client.get(
         "/api/v2/catalog/videos",
         headers={"X-User-Id": "1", "X-Channel-Id": "spoof"},
     )
     assert response.status_code == 200
+    assert response.content == b'{"items":[]}'
     assert captured["url"] == "http://catalog.test/api/catalog/videos"
+    assert captured["stream"] is True
+    assert not isinstance(captured["content"], (bytes, bytearray))
     assert "x-user-id" not in {name.lower() for name in captured["headers"]}
     assert captured["headers"]["x-forwarded-prefix"] == "/api/v2"
+    assert upstream.closed is True
+
+
+def test_v2_stream_forwards_chunks_and_range_headers(client):
+    captured = {}
+    upstream = _Upstream(
+        206,
+        {
+            "content-type": "video/mp4",
+            "content-length": "5",
+            "content-range": "bytes 0-4/9",
+            "accept-ranges": "bytes",
+        },
+        [b"ab", b"cde"],
+    )
+    _install(client, captured, upstream)
+    response = client.get("/api/v2/stream/intro", headers={"Range": "bytes=0-4"})
+    assert response.status_code == 206
+    assert response.content == b"abcde"
+    assert response.headers["content-range"] == "bytes 0-4/9"
+    assert response.headers["accept-ranges"] == "bytes"
+    assert captured["headers"]["range"] == "bytes=0-4"
+    assert captured["timeout"] == 30.0
+    assert upstream.closed is True
 
 
 def test_v2_upload_requires_jwt(client):

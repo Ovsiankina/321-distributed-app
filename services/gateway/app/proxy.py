@@ -1,5 +1,6 @@
 import httpx
 from fastapi import HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 
 _FORWARD_HEADERS = ("authorization", "content-type")
 _V2_HEADERS = (
@@ -66,8 +67,8 @@ async def forward_v2(
     timeout_seconds: float,
     identity: dict | None = None,
     forwarded_prefix: str = "/api/v2",
-) -> Response:
-    """Proxy v2 : Range transmis, identité calculée par la Gateway uniquement."""
+) -> StreamingResponse:
+    """Proxy v2 : corps transmis par morceaux, identité posée par la Gateway."""
     upstream = upstream_base.rstrip("/")
     query = request.url.query
     target = f"{upstream}{path_prefix}{path_suffix}"
@@ -85,24 +86,35 @@ async def forward_v2(
         channel = identity.get("channel_id")
         if channel:
             headers["x-channel-id"] = str(channel)
-    body = await request.body()
 
+    client = request.app.state.http_client
+    upstream_request = client.build_request(
+        request.method,
+        target,
+        headers=headers,
+        content=request.stream(),
+        timeout=timeout_seconds,
+    )
     try:
-        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
-            async with client.stream(
-                request.method,
-                target,
-                headers=headers,
-                content=body if body else None,
-            ) as upstream_response:
-                content = await upstream_response.aread()
-                status_code = upstream_response.status_code
-                response_headers = {
-                    key: value
-                    for key, value in upstream_response.headers.items()
-                    if key.lower() not in _HOP_BY_HOP
-                }
+        upstream_response = await client.send(upstream_request, stream=True)
     except httpx.HTTPError:
-        raise HTTPException(status_code=502, detail="Service indisponible")
+        raise HTTPException(status_code=502, detail="Service indisponible") from None
 
-    return Response(content=content, status_code=status_code, headers=response_headers)
+    response_headers = {
+        key: value
+        for key, value in upstream_response.headers.items()
+        if key.lower() not in _HOP_BY_HOP
+    }
+
+    async def chunks():
+        try:
+            async for chunk in upstream_response.aiter_raw():
+                yield chunk
+        finally:
+            await upstream_response.aclose()
+
+    return StreamingResponse(
+        chunks(),
+        status_code=upstream_response.status_code,
+        headers=response_headers,
+    )

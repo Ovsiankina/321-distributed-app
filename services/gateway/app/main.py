@@ -1,9 +1,23 @@
+from contextlib import asynccontextmanager
+
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .routers import auth, catalog, fallback, home, streaming, subtitles, v2
 
-app = FastAPI(title="Stream321 Gateway", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    client = httpx.AsyncClient()
+    app.state.http_client = client
+    try:
+        yield
+    finally:
+        await client.aclose()
+
+
+app = FastAPI(title="Stream321 Gateway", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
