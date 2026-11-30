@@ -1,0 +1,68 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-db
+  labels:
+    app.kubernetes.io/name: catalog-db
+    app.kubernetes.io/part-of: stream321
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: catalog-db
+  ports:
+    - name: mysql
+      port: 3306
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: catalog-db
+  labels:
+    app.kubernetes.io/name: catalog-db
+    app.kubernetes.io/part-of: stream321
+spec:
+  serviceName: catalog-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: catalog-db
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: catalog-db
+        app.kubernetes.io/part-of: stream321
+    spec:
+      containers:
+        - name: mariadb
+          image: mariadb:11
+          ports:
+            - name: mysql
+              containerPort: 3306
+          env:
+            - name: MARIADB_DATABASE
+              value: catalog
+            - name: MARIADB_USER
+              value: catalog
+            - name: MARIADB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: stream321-secrets
+                  key: CATALOG_DB_PASSWORD
+            - name: MARIADB_RANDOM_ROOT_PASSWORD
+              value: "1"
+          readinessProbe:
+            exec:
+              command: ["healthcheck.sh", "--connect", "--innodb_initialized"]
+            periodSeconds: 10
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi

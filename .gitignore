@@ -29,6 +29,10 @@ dist-ssr
 # Dataset de test
 datasets/
 
+# Secret Kubernetes rempli en local
+k8s/secret.yaml
+k8s/config/secret.yaml
+
 # Python
 __pycache__/
 *.pyc
