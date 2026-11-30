@@ -189,23 +189,27 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             subtitle "Passerelle /api/v2 unique, aucun appel direct entre services, événements et journaux via RabbitMQ (pointillés), cache privé à la passerelle."
             include *
             maxCrossings 0
-            at visitor 740 170
-            at member 1100 170
-            at creator 1460 170
-            at spa 1100 480
-            at gateway 1100 800
-            at authDb 120 1160
-            at auth 560 1160
-            at catalog 920 1160
-            at media 1280 1160
-            at catalogDb 740 1480
-            at videoStore 1280 1480
-            at broker 920 1800
-            at cache 560 800
-            size gateway 280 160
-            size broker 1680 140
-            anchor gateway -> broker from right to top 88
-            via gateway -> broker 1560 800
+            labelWidth 20
+            at visitor 430 2380
+            at member 790 2380
+            at creator 1150 2380
+            at spa 790 1960
+            at gateway 1130 1640
+            at authDb 370 950
+            at auth 550 1250
+            at catalog 1140 1260
+            at media 1670 1250
+            at catalogDb 960 960
+            at videoStore 1490 960
+            at broker 1190 600
+            at cache 20 1640
+            anchor gateway -> auth to bottom
+            anchor gateway -> catalog to bottom
+            anchor gateway -> media to bottom
+            size gateway 1500 160
+            size broker 1400 140
+            line gateway -> media position 41
+            anchor gateway -> broker from top 27
         }
 
         filtered "tobe-c2" include "Evenements,Async" "tobe-c2-mom" "Stream321 - flux d'événements par le bus de messages (cible)"
