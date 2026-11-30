@@ -71,7 +71,7 @@ La v2 est l'API de l'architecture cible ([`ARCHITECTURE.md`](ARCHITECTURE.md)). 
 - **La Gateway vérifie le JWT.** Sur les routes « JWT requis », elle contrôle `Authorization: Bearer <JWT>` (signature Ed25519, algorithme `EdDSA` seulement, `iss`, `aud`, `exp`, tolérance d'horloge de 30 s). JWT absent ou invalide : la Gateway répond `401 Authentification requise` sans appeler le microservice.
 - **En-têtes d'identité.** Après vérification, la Gateway transmet au microservice `X-User-Id` (claim `sub`) et, si le claim existe, `X-Channel-Id` (claim `channel_id`). Un `X-User-Id` ou un `X-Channel-Id` envoyé par le client est toujours retiré. `Authorization` reste transmis.
 - **En-têtes transmis au microservice** (liste fermée) : `Authorization`, `Content-Type`, `Content-Length`, `Range`, `If-Range`, les deux en-têtes d'identité, et `X-Forwarded-Prefix: /api/v2`.
-- **Corps en flux.** La Gateway ne charge en mémoire ni le corps de la requête, ni celui de la réponse. `Range`, `Content-Range`, `Accept-Ranges`, `Content-Length` et le code `206` passent tels quels.
+- **Corps en flux, v2 seulement.** `forward_v2` ne charge en mémoire ni le corps de la requête (`request.stream()`), ni celui de la réponse (`aiter_raw()`). `Range`, `Content-Range`, `Accept-Ranges`, `Content-Length` et le code `206` passent tels quels. La v1 (`forward_request`) charge encore tout le corps.
 - **Chemins des réponses.** `thumbnail_url` commence par `/api/v2`.
 - **Envoi asynchrone.** `POST /api/v2/upload/videos` répond `202` : la vidéo est acceptée, elle apparaît au catalogue plus tard. Il n'existe pas de route d'état ; le client consulte le catalogue.
 

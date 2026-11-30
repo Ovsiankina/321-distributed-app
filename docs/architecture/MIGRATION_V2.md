@@ -272,17 +272,24 @@ de garder leur vérification v1 pendant la transition.
 
 ### 4.5 `Range` et corps en flux
 
-`proxy.py` charge aujourd'hui toute la requête (`await request.body()`) et
-toute la réponse (`upstream_response.content`) en mémoire. Pour une vidéo de
-plusieurs centaines de Mo, c'est inutilisable. La v2 utilise une variante
-`forward_v2` (la fonction v1 reste telle quelle) :
+**Fait pour la v2.** `forward_v2` ne charge pas le corps : la requête part par
+`request.stream()`, la réponse est lue par `aiter_raw()` et renvoyée en
+`StreamingResponse`. Un gros MP4 ne reste pas en entier dans la mémoire de la
+Gateway. Les tests `test_v2_catalog_strips_version_and_ignores_client_identity`
+et `test_v2_stream_forwards_chunks_and_range_headers` le vérifient.
+
+La v1 (`forward_request`) charge encore toute la requête
+(`await request.body()`) et toute la réponse (`upstream_response.content`).
+Elle n'est pas modifiée.
+
+La v2 :
 
 - en-têtes transmis : `authorization`, `content-type`, `content-length`,
   `range`, `if-range`, plus les en-têtes d'identité ;
 - requête : le corps est passé en flux (`content=request.stream()`), pour
   l'upload multipart ;
 - réponse : `client.send(..., stream=True)` puis `StreamingResponse` sur
-  `aiter_raw()`, avec fermeture de la réponse amont en tâche de fond ;
+  `aiter_raw()`, la réponse amont est fermée à la fin du flux ;
 - les en-têtes `Content-Range`, `Accept-Ranges`, `Content-Length` et le code
   `206` du service sont renvoyés tels quels ;
 - un `httpx.AsyncClient` partagé, créé dans le `lifespan` de l'application,
@@ -843,7 +850,7 @@ d'un même service peuvent être des commits successifs sur la même branche (vo
 | 2 | Gateway : routeur v2 transparent pour auth, catalog, stream, avec retrait de `/v2` et 404 (6.1 étapes 5, 6) | `curl /api/v2/catalog/videos` renvoie la même chose que `/api/catalog/videos` ; tests v1 inchangés et verts. | API Gateway |
 | 3 | Auth : claim `channel_id` dans le JWT (6.2 étape 1) | Un login créateur renvoie un token avec `channel_id` ; Upload et Auth acceptent toujours les tokens. | prérequis de 4 et 9 |
 | 4 | Gateway : validation du JWT et en-têtes d'identité sur v2 (6.1 étapes 1 à 3) | `GET /api/v2/auth/me` sans token : 401 renvoyé par la Gateway ; un `X-User-Id` envoyé par le client n'atteint pas Auth (test). | API Gateway |
-| 5 | Gateway : `forward_v2` (flux, `Range`) et route upload (6.1 étape 4) | Test : `Range` transmis et 206 renvoyé ; un gros fichier traverse la Gateway sans hausse mémoire notable. | API Gateway |
+| 5 | Gateway : `forward_v2` (flux, `Range`) et route upload (6.1 étape 4) | **Fait pour la v2.** `Range` transmis, 206 renvoyé, corps passé par morceaux (`request.stream()`, `aiter_raw()`). La v1 charge encore tout le corps. | API Gateway |
 | 6 | Média, lecture : route `/api/stream/{id}` dans `services/media`, volume `media-videos`, copie du jeu de démonstration (6.4 étapes 5, 8, 9 ; 7.4) | `curl -H 'Range: bytes=0-1023' /api/v2/stream/{id}` renvoie 206 et 1024 octets ; la vidéo se lit et se parcourt dans le lecteur, en v1 comme en v2. Média lit sa propre copie du jeu de démonstration, jamais le montage du Catalog, qui ne change pas. | une base par microservice, aucun appel direct |
 | 7 | Broker : RabbitMQ (compose dédié en attendant Kubernetes) et module `messaging.py` | L'interface de gestion RabbitMQ montre `stream321.events` et les queues des services démarrés. | MOM |
 | 8 | Catalog : seed corrigé, colonne `thumbnail_jpeg`, publications au démarrage, Subscriber `video.uploaded` avec publication de `video.rejected`, `X-Forwarded-Prefix` (6.3 étapes 1 à 3, 7 à 12). Pendant la transition, la route de miniature sert la colonne si elle est remplie, sinon l'ancien fichier. | Un `video.uploaded` (`origin=upload`, avec miniature) publié à la main depuis l'interface RabbitMQ crée la vidéo, dont la miniature est servie depuis la base ; un message invalide produit un `video.rejected` ; un redémarrage n'efface pas la vidéo ; les miniatures v1 du jeu de démonstration s'affichent toujours. | MOM |
