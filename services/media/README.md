@@ -1,6 +1,6 @@
-# Service Média (`services/upload`)
+# Service Média (`services/media`)
 
-Même processus pour l'envoi et la lecture (port 8003). Le dossier garde le nom `upload` (voir `docs/ARCHITECTURE.md`). La Gateway vérifie le JWT et envoie `X-User-Id` et `X-Channel-Id`. Ce service ne parle pas au catalog : il publie `video.uploaded` sur `UPLOAD_AMQP_URL`, et il supprime le fichier quand il reçoit `video.rejected`.
+Seul propriétaire des fichiers MP4 (port 8003, volume `media-videos`). Il reçoit `POST /api/upload/videos` (202), crée la miniature, publie `video.uploaded`, et sert `GET /api/stream/{id}` par plages (206). Il consomme `video.rejected` et supprime alors le fichier. Il n'appelle aucun autre microservice. La Gateway vérifie le JWT et transmet `X-User-Id` et `X-Channel-Id`.
 
 ## Prérequis
 
@@ -9,7 +9,7 @@ Même processus pour l'envoi et la lecture (port 8003). Le dossier garde le nom 
 ## Développement local
 
 ```bash
-cd services/upload
+cd services/media
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt

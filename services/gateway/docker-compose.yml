@@ -8,6 +8,7 @@ services:
       GATEWAY_CATALOG_URL: http://host.docker.internal:8002
       GATEWAY_AUTH_URL: http://host.docker.internal:8001
       GATEWAY_STREAMING_URL: http://host.docker.internal:8003
+      GATEWAY_UPLOAD_URL: http://host.docker.internal:8003
       GATEWAY_SUBTITLES_URL: http://host.docker.internal:8004
     extra_hosts:
       - "host.docker.internal:host-gateway"

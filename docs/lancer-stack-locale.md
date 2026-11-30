@@ -11,7 +11,7 @@ Aucun rebuild n'est nécessaire tant que les Dockerfiles et les `requirements.tx
 | RabbitMQ | `services/rabbitmq` | `127.0.0.1:5672`, console `127.0.0.1:15672` |
 | Auth | `services/auth` | `http://127.0.0.1:8001` |
 | Catalog | `services/catalog` | `http://127.0.0.1:8002` |
-| Média (upload et stream) | `services/upload` | `http://127.0.0.1:8003` |
+| Service Média | `services/media` | `http://127.0.0.1:8003` |
 | Gateway | `services/gateway`, uvicorn sur l'hôte | `http://127.0.0.1:8000` |
 | SPA | `frontend` | `http://localhost:5173` |
 
@@ -53,17 +53,19 @@ Depuis la racine du dépôt. RabbitMQ en premier : il crée le réseau Docker `s
 cd services/rabbitmq && docker compose up -d
 cd ../auth && docker compose up -d --build
 cd ../catalog && docker compose up -d --build
-cd ../upload && docker compose up -d --build
+cd ../media && docker compose up -d --build
 ```
+
+Si le port 8003 est encore pris par l'ancien conteneur `upload-upload-1`, l'arrêter d'abord (`docker stop upload-upload-1`). Ses MP4 sont dans le volume `upload_media-videos`. Le nouveau conteneur utilise son propre volume `media_media-videos`, vide tant qu'on n'y copie pas les fichiers.
 
 `--build` ne sert qu'au premier lancement, ou après un changement d'image. Ensuite, `docker compose up -d` suffit.
 
 Jeu de démo, une fois Catalog et Média démarrés, et seulement si `datasets/videos/` est présent :
 
 ```bash
-cd services/upload
-docker compose cp ../../datasets/videos/. upload:/data/videos/
-docker compose exec upload python -m app.announce
+cd services/media
+docker compose cp ../../datasets/videos/. media:/data/videos/
+docker compose exec media python -m app.announce
 ```
 
 `announce` publie une miniature par MP4. Le nombre affiché est celui des fichiers publiés.
@@ -115,7 +117,7 @@ Les conteneurs Docker restent démarrés après un redémarrage de la Gateway ou
 Ctrl+C sur uvicorn et sur Vite. Puis, sans `-v` (les volumes gardent MariaDB et les MP4) :
 
 ```bash
-cd services/upload && docker compose down
+cd services/media && docker compose down
 cd ../catalog && docker compose down
 cd ../auth && docker compose down
 cd ../rabbitmq && docker compose down

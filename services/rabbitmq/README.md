@@ -19,6 +19,6 @@ Depuis un autre compose, sur le réseau Docker `stream321` : `amqp://stream:stre
 |---------|----------|
 | Auth | `AUTH_AMQP_URL` |
 | Catalog | `CATALOG_AMQP_URL` |
-| Média | `UPLOAD_AMQP_URL` |
+| Média (`services/media`) | `UPLOAD_AMQP_URL` |
 
 La console montre l'exchange et les files des services qui tournent avec leur variable.
