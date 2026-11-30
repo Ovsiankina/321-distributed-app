@@ -1,22 +1,21 @@
-# Microservice API Gateway
+# API Gateway
 
-Point d'entrée public (E0-04 / E0-05). Les clients n'appellent pas les autres microservices directement.
+Point d'entrée unique. Le client n'appelle pas les microservices. La v1 (`/api`) reste en place. La v2 (`/api/v2`) est routée vers Auth, Catalog et le Service Média. Le JWT est vérifié sur `me`, les favoris et l'envoi. `Range` est relayé vers Média.
 
 Contrat : [`docs/API_GATEWAY.md`](../../docs/API_GATEWAY.md), [`docs/api/gateway.openapi.yaml`](../../docs/api/gateway.openapi.yaml).
 
-## Périmètre actuel
+## Périmètre
 
 | Route | Comportement |
 |-------|----------------|
 | `GET /health` | `{"status":"ok","service":"gateway"}` |
 | `GET /api/home` | Stub `{"sections":[]}` |
-| `GET /api/catalog/*` | Proxy transparent vers `GATEWAY_CATALOG_URL` (E1-05 catalog) |
-| `* /api/auth/*` | Proxy transparent vers `GATEWAY_AUTH_URL` (E1-05 auth) |
-| `GET /api/stream/*` | Proxy transparent vers `GATEWAY_STREAMING_URL` (E1-05 streaming MP4) |
-| `* /api/subtitles/*` | Proxy transparent vers `GATEWAY_SUBTITLES_URL` |
+| `/api/v2/auth/*` | Auth. JWT sur `me` et `favorites` |
+| `/api/v2/catalog/*` | Catalog, lecture publique |
+| `POST /api/v2/upload/videos` | Service Média, JWT créateur requis |
+| `GET /api/v2/stream/{id}` | Service Média, `Range` relayé |
+| `/api/*` hors `/api/v2` | Même services, en-tête `Deprecation: true` |
 | Autre `/api/*` | **404** `Route inconnue` |
-
-Upload (E1-05) : story ultérieure (`feat/gateway-proxy-upload`).
 
 ## Port (E0-04)
 
@@ -25,7 +24,7 @@ Upload (E1-05) : story ultérieure (`feat/gateway-proxy-upload`).
 | Local (uvicorn) | `http://127.0.0.1:8000` |
 | Docker (compose) | `http://127.0.0.1:${GATEWAY_PORT:-8000}` |
 
-Référence microservices internes (non exposés au client) : catalog **8002**, streaming **8003**, upload **8003** (service distinct, hors proxy gateway actuel), auth **8001**, subtitles **8004**.
+Référence interne : Auth **8001**, Catalog **8002**, Service Média **8003** (envoi et lecture). `GATEWAY_UPLOAD_URL` et `GATEWAY_STREAMING_URL` visent toutes les deux ce service.
 
 ## Développement local
 

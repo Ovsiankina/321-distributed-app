@@ -1,10 +1,10 @@
-# Microservice Auth
+# Service Auth
 
-Inscription, connexion et vérification des JWT pour Stream321 (E1-03). Les routes publiques suivent le contrat gateway (`/api/auth/*`). Conception : [`docs/AUTH_SERVICE.md`](../../docs/AUTH_SERVICE.md).
+Comptes, émission des JWT Ed25519, favoris, et copie locale des vidéos connues (`video_refs`). Les routes publiques sont sous `/api/auth/*`. Conception : [`docs/AUTH_SERVICE.md`](../../docs/AUTH_SERVICE.md).
 
-Les comptes sont persistés dans **MariaDB 11** (conteneur `auth-db`). Les mots de passe sont hachés en Argon2id. Les JWT sont signés en EdDSA (Ed25519) et valables 1 heure.
+Les comptes, les favoris et `video_refs` sont dans **MariaDB 11** (`auth-db`). Les mots de passe sont hachés en Argon2id. Les JWT sont signés en EdDSA et valables 1 heure. Un créateur porte le claim `channel_id`.
 
-Pas encore implémentés : les favoris (`/api/auth/favorites*`), prévus dans une story séparée. Ces routes répondent `404 Route inconnue` en attendant.
+Sur le bus, Auth consomme seulement `video.published` et `video.removed`. Il ne publie rien et n'appelle aucun autre microservice.
 
 ## Routes
 
@@ -13,6 +13,9 @@ Pas encore implémentés : les favoris (`/api/auth/favorites*`), prévus dans un
 | POST | `/api/auth/register` | 201, 400, 409 |
 | POST | `/api/auth/login` | 200, 400, 401, 429 |
 | GET | `/api/auth/me` | 200, 401 |
+| GET | `/api/auth/favorites` | 200, 401 |
+| POST | `/api/auth/favorites/{video_id}` | 201, 401, 404 |
+| DELETE | `/api/auth/favorites/{video_id}` | 204, 401 |
 | GET | `/health` | 200, 503 si MariaDB est injoignable |
 
 Schémas et messages d'erreur : [`docs/api/gateway.openapi.yaml`](../../docs/api/gateway.openapi.yaml) et [`docs/API_GATEWAY.md`](../../docs/API_GATEWAY.md).
