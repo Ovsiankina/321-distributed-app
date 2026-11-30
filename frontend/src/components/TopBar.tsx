@@ -35,7 +35,6 @@ export function TopBar() {
   const { user, ready, logout } = useAuth()
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
-  const [toast, setToast] = useState<string | null>(null)
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -43,14 +42,8 @@ export function TopBar() {
     if (q) navigate(`/search?q=${encodeURIComponent(q)}`)
   }
 
-  function handleUpload() {
-    setToast("L'upload n'est pas encore disponible (stub).")
-    window.setTimeout(() => setToast(null), 2800)
-  }
-
   return (
-    <>
-      <header className="top-bar">
+    <header className="top-bar">
         <Link to="/" className="top-bar-brand">
           <span className="top-bar-logo">S</span>
           321-distributed-app
@@ -69,9 +62,9 @@ export function TopBar() {
           </button>
         </form>
         <nav className="top-bar-actions">
-          <button type="button" className="top-bar-icon-link" aria-label="Upload" title="Upload" onClick={handleUpload}>
+          <Link to="/upload" className="top-bar-icon-link" aria-label="Upload" title="Upload">
             <UploadIcon />
-          </button>
+          </Link>
           {user ? (
             <>
               <Link to="/favorites" className="top-bar-text-link">
@@ -89,8 +82,5 @@ export function TopBar() {
           ) : null}
         </nav>
       </header>
-      {/* Outside the header: its backdrop-filter would make it the toast's containing block. */}
-      {toast ? <div className="top-bar-toast">{toast}</div> : null}
-    </>
   )
 }

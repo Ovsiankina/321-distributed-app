@@ -85,6 +85,34 @@ export const api = {
       { method: 'DELETE' },
       true,
     ),
+  uploadVideo: (file: File, title: string, description: string, tags: string) =>
+    uploadVideo(file, title, description, tags),
+}
+
+async function uploadVideo(file: File, title: string, description: string, tags: string) {
+  const token = getToken()
+  const body = new FormData()
+  body.set('file', file)
+  body.set('title', title)
+  body.set('description', description)
+  body.set('tags', tags)
+  const headers = new Headers()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+
+  const response = await fetch(`${API_BASE}/upload/videos`, {
+    method: 'POST',
+    headers,
+    body,
+  })
+  if (response.status === 401 && token) {
+    setToken(null)
+    handleUnauthorized()
+  }
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(typeof data.detail === 'string' ? data.detail : 'Erreur réseau')
+  }
+  return data as { video_id: string; status: string }
 }
 
 export function streamUrl(videoId: string, quality: string): string {
