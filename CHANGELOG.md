@@ -6,8 +6,10 @@
 
 - Gateway `/api/v2` : le préfixe `/v2` est retiré avant le proxy. Upload et lecture visent le même service (port 8003). Le JWT est vérifié sur la Gateway pour `me`, les favoris et l'upload ; l'identité part en `X-User-Id` / `X-Channel-Id`. Les réponses `/api/*` (v1) portent `Deprecation: true`.
 - Service média (`services/upload`) : `POST /api/upload/videos` répond 202 après publication `video.uploaded` ; `GET /api/stream/{id}` sert le MP4 avec `Range`. Plus d'appel HTTP vers le catalog (R2).
+- Catalog : traitement de `video.uploaded` (publication ou `video.rejected`), miniature JPEG en base, `thumbnail_url` selon `X-Forwarded-Prefix`.
 - Auth : favoris et copie `video_refs` alimentée par `video.published` / `video.removed`. Le JWT d'un créateur porte `channel_id`.
 - RabbitMQ local : `services/rabbitmq` (AMQP 5672 et console 15672 sur localhost, utilisateur `stream`). Auth, Catalog et Média déclarent l'exchange `stream321.events` quand leur `*_AMQP_URL` est défini.
+- Catalog : une vidéo `source=upload` survit au redémarrage. Après la synchro, le catalog publie `video.published` pour chaque vidéo restante et `video.removed` pour chaque fixture retirée. Le mot de passe MariaDB passe par `CATALOG_DB_PASSWORD`.
 - Média : au démarrage, consommation de `video.rejected` (suppression du MP4). `python -m app.announce` publie les miniatures du jeu de démonstration (`origin=dataset`).
 - Auth réessaie tout seul si le bus n'est pas joignable au démarrage, et déclare la file `auth.video-events`.
 
