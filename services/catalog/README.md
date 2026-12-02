@@ -1,8 +1,8 @@
-# Microservice Catalog
+# Service Catalog
 
-Métadonnées vidéos, recherche et vignettes pour 321-distributed-app. Les routes publiques suivent le contrat gateway (`/api/catalog/*`).
+Métadonnées, recherche et miniatures. Les routes publiques sont sous `/api/catalog/*`, en lecture. Les vignettes JPEG sont dans **MariaDB 11** (`catalog-db`, colonne `thumbnail_jpeg`), avec les vidéos et les tags. Le catalog ne lit aucun fichier MP4.
 
-Le catalogue est persisté dans **MariaDB 11** (conteneur `catalog-db`). Les vignettes JPEG sont dans la base (`thumbnail_jpeg`). Le catalog ne lit aucun fichier vidéo.
+Sur le bus, il consomme `video.uploaded`, valide l'annonce, puis publie `video.published` ou `video.rejected`. Au démarrage il publie aussi `video.published` pour les vidéos en base et `video.removed` pour les fixtures retirées. Il n'appelle aucun autre microservice.
 
 ## Prérequis
 

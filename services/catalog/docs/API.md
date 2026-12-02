@@ -8,7 +8,7 @@ Référence normative : [`docs/api/gateway.openapi.yaml`](../../../docs/api/gate
 
 ### `GET /health`
 
-Sonde MariaDB (`SELECT 1`). Le `HEALTHCHECK` de l'image Docker utilise cette route : une base injoignable rend le conteneur unhealthy. Le service upload traite tout code autre que 200 comme une indisponibilité.
+Sonde MariaDB (`SELECT 1`). Le `HEALTHCHECK` de l'image Docker utilise cette route : une base injoignable rend le conteneur unhealthy.
 
 Réponse `200` :
 
