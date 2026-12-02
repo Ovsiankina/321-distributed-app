@@ -15,9 +15,7 @@
 - Catalog : plus d'accès aux fichiers vidéo ni à ffmpeg. Les qualités et les langues de sous-titres viennent du fixture. La miniature est servie depuis `thumbnail_jpeg`. Le verrou de synchro est `GET_LOCK` MariaDB.
 - Le Service Média est le déploiement `media` dans `services/media`. Les routes publiques restent `/api/v2/upload/videos` et `/api/v2/stream/{id}`. Auth consomme `video.published` et `video.removed`. Catalog consomme `video.uploaded` et publie `video.published`, `video.removed` et `video.rejected`.
 - Auth réessaie tout seul si le bus n'est pas joignable au démarrage, et déclare la file `auth.video-events`.
-
 - Gateway v2 : la requête et la réponse passent par morceaux. Une vidéo n'est plus chargée en entier dans la mémoire de la Gateway.
-
 - Manifestes Kubernetes dans `k8s/` (namespace `stream321`) et image nginx de la SPA. Le Secret réel n'est pas versionné.
 
 - Microservice Auth (Python 3.12, port 8001) : `POST /api/auth/register`, `POST /api/auth/login` et `GET /api/auth/me` (E1-03). JWT signés en EdDSA et valables 1 h, mots de passe hachés en Argon2id, base MariaDB `auth-db`, 8 comptes créateurs seedés avec leur `channel_id`.
