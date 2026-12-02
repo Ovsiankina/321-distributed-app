@@ -12,8 +12,8 @@
 > conforme, et y corrige d'abord tout écart.
 >
 > Base de travail : la branche `dev`. Gateway, Auth et Upload n'existent pas
-> encore sur `main`. Le squelette Upload (`services/upload`) devient le
-> Service Média de la cible.
+> encore sur `main`. Le squelette Upload est devenu le Service Média
+> (`services/media`).
 
 ## Sommaire
 
@@ -159,7 +159,7 @@ asynchrone, déploiement Kubernetes).
 | Base Auth | `users`, `favorites`, `video_refs` | MariaDB 11 | existe, tables ajoutées |
 | Service Catalog | Métadonnées, recherche, miniatures (servies depuis sa base). Consomme `video.uploaded`, publie `video.published`, `video.removed` et `video.rejected`. N'accède à aucun fichier vidéo. | Python 3.12, FastAPI, SQLAlchemy, aio-pika | existe, étendu (ffmpeg retiré) |
 | Base Catalog | `videos` (miniature en colonne BLOB), `tags` | MariaDB 11 | existe, colonne ajoutée |
-| Service Média | Reçoit les uploads, écrit le MP4 dans son volume, crée la miniature (ffmpeg), publie `video.uploaded`, répond `202 Accepted`. Sert `/api/stream/{id}` avec `Range` (206). Consomme `video.rejected` et supprime alors le fichier. | Python 3.12, FastAPI, ffmpeg, aio-pika (port 8003) | squelette Upload (`services/upload`) étendu |
+| Service Média | Reçoit les uploads, écrit le MP4 dans son volume, crée la miniature (ffmpeg), publie `video.uploaded`, répond `202 Accepted`. Sert `/api/stream/{id}` avec `Range` (206). Consomme `video.rejected` et supprime alors le fichier. | Python 3.12, FastAPI, ffmpeg, aio-pika (port 8003) | `services/media` |
 | Stockage vidéo | Fichiers MP4. Privé au Service Média : seuls ses réplicas le montent. | Volume privé (PVC) | remplace le bind mount `datasets/videos` du Catalog |
 | Bus de messages | Le MOM : exchange topic `stream321.events`, une queue durable par service Subscriber. | RabbitMQ 3 (AMQP 0-9-1) | nouveau |
 
@@ -272,17 +272,24 @@ de garder leur vérification v1 pendant la transition.
 
 ### 4.5 `Range` et corps en flux
 
-`proxy.py` charge aujourd'hui toute la requête (`await request.body()`) et
-toute la réponse (`upstream_response.content`) en mémoire. Pour une vidéo de
-plusieurs centaines de Mo, c'est inutilisable. La v2 utilise une variante
-`forward_v2` (la fonction v1 reste telle quelle) :
+**Fait pour la v2.** `forward_v2` ne charge pas le corps : la requête part par
+`request.stream()`, la réponse est lue par `aiter_raw()` et renvoyée en
+`StreamingResponse`. Un gros MP4 ne reste pas en entier dans la mémoire de la
+Gateway. Les tests `test_v2_catalog_strips_version_and_ignores_client_identity`
+et `test_v2_stream_forwards_chunks_and_range_headers` le vérifient.
+
+La v1 (`forward_request`) charge encore toute la requête
+(`await request.body()`) et toute la réponse (`upstream_response.content`).
+Elle n'est pas modifiée.
+
+La v2 :
 
 - en-têtes transmis : `authorization`, `content-type`, `content-length`,
   `range`, `if-range`, plus les en-têtes d'identité ;
 - requête : le corps est passé en flux (`content=request.stream()`), pour
   l'upload multipart ;
 - réponse : `client.send(..., stream=True)` puis `StreamingResponse` sur
-  `aiter_raw()`, avec fermeture de la réponse amont en tâche de fond ;
+  `aiter_raw()`, la réponse amont est fermée à la fin du flux ;
 - les en-têtes `Content-Range`, `Accept-Ranges`, `Content-Length` et le code
   `206` du service sont renvoyés tels quels ;
 - un `httpx.AsyncClient` partagé, créé dans le `lifespan` de l'application,
@@ -575,15 +582,15 @@ seule donnée est Base Catalog, miniatures comprises.
     miniature `dataset` posée sur une ligne `fixture`, `thumbnail_url` avec et
     sans préfixe.
 
-### 6.4 Service Média (`services/upload/`, squelette Upload étendu)
+### 6.4 Service Média (`services/media/`, ancien squelette Upload)
 
 Le squelette Upload devient le Service Média. Il reçoit les uploads **et** sert
 la lecture : le service qui stocke les fichiers vidéo doit être celui qui les
 écrit et les lit. Sa seule donnée est le Stockage vidéo (`/data/videos`), qu'il
 ne partage qu'avec ses propres réplicas.
 
-- Le dossier garde son nom, `services/upload`, pour limiter le refactor. Le
-  renommer en `services/media` est optionnel (voir 10).
+- Le dossier est `services/media`, comme le déploiement `media` du schéma. Les
+  routes HTTP restent `/api/upload/videos` et `/api/stream/{id}`.
 - Port `8003` : c'est déjà le défaut de `GATEWAY_STREAMING_URL` dans la
   Gateway. Le conflit de port relevé en section 1 disparaît.
 
@@ -695,7 +702,7 @@ ne partage qu'avec ses propres réplicas.
 |-------|-----|------|
 | Namespace | `stream321` | isole toute l'application |
 | Deployment + Service ClusterIP | `spa` (x2), `gateway` (x2), `auth` (x2), `catalog` (x2) | services sans état, sondes sur `/health` ; le Catalog n'a plus aucun volume |
-| Deployment + Service ClusterIP | `media` (x2), image construite depuis `services/upload` | Service Média, sondes sur `/health` ; seul à monter le PVC `media-videos` |
+| Deployment + Service ClusterIP | `media` (x2), image construite depuis `services/media` | Service Média, sondes sur `/health` ; seul à monter le PVC `media-videos` |
 | StatefulSet + PVC + Service | `auth-db`, `catalog-db` (MariaDB 11), `rabbitmq` (RabbitMQ 3), x1 chacun | données persistantes, une base par service |
 | PersistentVolumeClaim | `media-videos` (ReadWriteMany) | Stockage vidéo, privé au Service Média, partagé entre ses deux réplicas |
 | Ingress (NGINX Ingress Controller) | `stream321` | seule entrée externe : `/` vers `spa`, `/api` vers `gateway` |
@@ -806,9 +813,9 @@ kubectl -n stream321 exec deploy/media -- python -m app.announce
 La copie passe par un pod de Média lui-même : aucun autre pod ne monte le
 volume. `announce` publie un `video.uploaded` (`origin=dataset`) par fichier ;
 le Catalog range chaque miniature dans sa base, sans lire de fichier (voir
-6.3, étape 9, et 6.4, étape 7). En local, depuis `services/upload/` :
-`docker compose cp ../../datasets/videos/. upload:/data/videos/`, puis
-`docker compose exec upload python -m app.announce`.
+6.3, étape 9, et 6.4, étape 7). En local, depuis `services/media/` :
+`docker compose cp ../../datasets/videos/. media:/data/videos/`, puis
+`docker compose exec media python -m app.announce`.
 
 ### 7.5 Ingress
 
@@ -843,8 +850,8 @@ d'un même service peuvent être des commits successifs sur la même branche (vo
 | 2 | Gateway : routeur v2 transparent pour auth, catalog, stream, avec retrait de `/v2` et 404 (6.1 étapes 5, 6) | `curl /api/v2/catalog/videos` renvoie la même chose que `/api/catalog/videos` ; tests v1 inchangés et verts. | API Gateway |
 | 3 | Auth : claim `channel_id` dans le JWT (6.2 étape 1) | Un login créateur renvoie un token avec `channel_id` ; Upload et Auth acceptent toujours les tokens. | prérequis de 4 et 9 |
 | 4 | Gateway : validation du JWT et en-têtes d'identité sur v2 (6.1 étapes 1 à 3) | `GET /api/v2/auth/me` sans token : 401 renvoyé par la Gateway ; un `X-User-Id` envoyé par le client n'atteint pas Auth (test). | API Gateway |
-| 5 | Gateway : `forward_v2` (flux, `Range`) et route upload (6.1 étape 4) | Test : `Range` transmis et 206 renvoyé ; un gros fichier traverse la Gateway sans hausse mémoire notable. | API Gateway |
-| 6 | Média, lecture : route `/api/stream/{id}` dans `services/upload`, volume `media-videos`, copie du jeu de démonstration (6.4 étapes 5, 8, 9 ; 7.4) | `curl -H 'Range: bytes=0-1023' /api/v2/stream/{id}` renvoie 206 et 1024 octets ; la vidéo se lit et se parcourt dans le lecteur, en v1 comme en v2. Média lit sa propre copie du jeu de démonstration, jamais le montage du Catalog, qui ne change pas. | une base par microservice, aucun appel direct |
+| 5 | Gateway : `forward_v2` (flux, `Range`) et route upload (6.1 étape 4) | **Fait pour la v2.** `Range` transmis, 206 renvoyé, corps passé par morceaux (`request.stream()`, `aiter_raw()`). La v1 charge encore tout le corps. | API Gateway |
+| 6 | Média, lecture : route `/api/stream/{id}` dans `services/media`, volume `media-videos`, copie du jeu de démonstration (6.4 étapes 5, 8, 9 ; 7.4) | `curl -H 'Range: bytes=0-1023' /api/v2/stream/{id}` renvoie 206 et 1024 octets ; la vidéo se lit et se parcourt dans le lecteur, en v1 comme en v2. Média lit sa propre copie du jeu de démonstration, jamais le montage du Catalog, qui ne change pas. | une base par microservice, aucun appel direct |
 | 7 | Broker : RabbitMQ (compose dédié en attendant Kubernetes) et module `messaging.py` | L'interface de gestion RabbitMQ montre `stream321.events` et les queues des services démarrés. | MOM |
 | 8 | Catalog : seed corrigé, colonne `thumbnail_jpeg`, publications au démarrage, Subscriber `video.uploaded` avec publication de `video.rejected`, `X-Forwarded-Prefix` (6.3 étapes 1 à 3, 7 à 12). Pendant la transition, la route de miniature sert la colonne si elle est remplie, sinon l'ancien fichier. | Un `video.uploaded` (`origin=upload`, avec miniature) publié à la main depuis l'interface RabbitMQ crée la vidéo, dont la miniature est servie depuis la base ; un message invalide produit un `video.rejected` ; un redémarrage n'efface pas la vidéo ; les miniatures v1 du jeu de démonstration s'affichent toujours. | MOM |
 | 9 | Média, upload : identité par en-têtes, écriture, miniature, publication, 202, Subscriber `video.rejected`, commande `announce`, suppression de l'appel au Catalog (6.4 étapes 1 à 4, 6, 7, 10, 11) | Upload via `/api/v2/upload/videos` → 202 ; la vidéo apparaît au catalogue avec sa miniature. Catalog arrêté pendant l'upload : 202 quand même, la vidéo apparaît à son redémarrage. Message rejeté : le fichier est supprimé. `announce` remplit la miniature des dix vidéos du fixture dans Base Catalog. | MOM (Média + Catalog), saga, aucun appel direct |
@@ -903,7 +910,7 @@ avant l'étape concernée :
 | Point | Proposition | Étape |
 |-------|-------------|-------|
 | Source du `channel_id` pour Média | Claim `channel_id` dans le JWT, injecté par la Gateway en `X-Channel-Id` | 3, 4 |
-| Nom du dossier du Service Média | Garder `services/upload` ; le renommer en `services/media` est optionnel (chemins de CI, compose, README à suivre) | 6 |
+| Nom du dossier du Service Média | `services/media`, déploiement Compose `media`. Les routes restent `/api/upload` et `/api/stream` | 6 |
 | Variables de la Gateway vers Média | `GATEWAY_UPLOAD_URL` et `GATEWAY_STREAMING_URL` séparées, toutes deux sur `http://media:8003` | 5, 13 |
 | Contenu de `GET /api/v2/auth/favorites` | `videos` réduit à `id`, `title`, `channel_id` ; la SPA charge le reste depuis le Catalog | 11, 12 |
 | `thumbnail_url` en v2 | En-tête `X-Forwarded-Prefix` posé par la Gateway | 8 |
