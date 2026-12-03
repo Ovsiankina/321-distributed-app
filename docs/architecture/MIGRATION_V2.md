@@ -42,7 +42,7 @@ microservice n'appelle pas directement un autre microservice. L'état actuel
 | API Gateway, point d'entrée unique | Upload n'est pas routé : `/api/upload/*` tombe dans le 404 de la Gateway. | `services/gateway/app/routers/fallback.py` |
 | API Gateway, rôle réel | La Gateway est un proxy mince : pas de validation du JWT, pas de versioning, corps entièrement chargés en mémoire, header `Range` perdu (seuls `Authorization` et `Content-Type` sont transmis). | `services/gateway/app/proxy.py` |
 | MOM utilisé par au moins deux microservices | Aucun broker, aucun message. Tous les échanges sont des appels HTTP synchrones. | tout le dépôt |
-| Aucun appel direct entre microservices | Upload appelle `GET /health` du Catalog avant chaque upload et répond `503 Catalog indisponible` si le Catalog est arrêté. Couplage temporel : une panne du Catalog bloque l'upload. **Corrigé** à l'étape 9 (PR #62 : plus d'appel HTTP upload→catalog). | `services/upload/app/catalog_client.py` (avant étape 9) |
+| Aucun appel direct entre microservices | Upload appelle `GET /health` du Catalog avant chaque upload et répond `503 Catalog indisponible` si le Catalog est arrêté. Couplage temporel : une panne du Catalog bloque l'upload. | `services/upload/app/catalog_client.py` |
 | Services découvrables et déployables séparément | Un `docker-compose.yml` par service, sans réseau commun. Les services se joignent par des ports publiés sur l'hôte et `host.docker.internal`. | `services/*/docker-compose.yml` |
 | Cohérence de la configuration | La Gateway envoie `/api/stream/*` sur le port `8003`, celui d'Upload, qui ne sert aucune route de lecture. Aucun service ne sert les vidéos. | `services/gateway/app/config.py`, `services/upload/docker-compose.yml` |
 

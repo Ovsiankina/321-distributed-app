@@ -19,7 +19,6 @@
 - Média (`services/upload`) : upload conforme étape 9 (§6.4) : pas d'appel HTTP au Catalog (R2) ; `POST /api/upload/videos` → 202 après publication `video.uploaded` sur le broker, 503 si AMQP indisponible ; identité par `X-User-Id` / `X-Channel-Id` (R7) ; lecture `GET /api/stream/{id}` ; consumer `video.rejected` ; commande `python -m app.announce`.
 - Auth : claim JWT `channel_id` pour les comptes créateurs (migration étape 3).
 - Gateway v2 : routes auth limitées à register, login, me (favoris = étape 11).
-- Docs : `API_GATEWAY.md` aligné sur `/api/v2` partiel + upload étape 9 ; écarts R2 documentés avec statut PR #62.
 - Auth, Catalog et Média rejoignent RabbitMQ par le réseau Docker `stream321` (`amqp://rabbitmq:5672`). Le port publié seulement sur `127.0.0.1` était injoignable depuis les conteneurs, et l'upload finissait en 502.
 - Le catalog borne `ffmpeg` à 30 s lors de la génération des vignettes, pour qu'un MP4 bloquant ne fige plus le démarrage.
 - `GET /health` interroge MariaDB et répond 503 quand la base est injoignable.

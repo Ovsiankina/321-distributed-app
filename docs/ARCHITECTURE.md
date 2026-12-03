@@ -315,15 +315,12 @@ ce qui existe sur la branche de travail.
 | Métriques | non | non | `/metrics`, Prometheus, Grafana |
 | Kubernetes | non | non | manifestes `k8s/`, entrée par Traefik |
 
-Écarts connus aux règles, à corriger par la migration et à ne pas reproduire.
-La colonne « Où » décrit l'état de référence `dev` ; lorsqu'une PR corrige
-l'écart, c'est indiqué dans la même cellule (sans retirer la ligne tant que
-`dev` n'est pas mergé) :
+Écarts connus aux règles, à corriger par la migration et à ne pas reproduire :
 
 | Écart | Où | Règle | Étape de migration |
 |-------|----|-------|--------------------|
 | La SPA contourne la Gateway | `frontend/vite.config.ts`, proxy `/api` vers le port 8002 | R1 | 1 |
-| Upload appelle le Catalog (`GET /health`) | encore sur `dev` ; corrigé PR #62 (`catalog_client` supprimé, identité via Gateway) | R2 | 9 |
+| Upload appelle le Catalog (`GET /health`) | `services/upload/app/catalog_client.py` (sur `dev`) | R2 | 9 |
 | Le Catalog lit les fichiers vidéo et crée les miniatures | `services/catalog/app/media.py` | R4 | 10 |
 
 L'ordre des travaux est le
@@ -364,9 +361,9 @@ et à confirmer en équipe avant l'étape qui les utilise. Les principales :
 
 | Point | Proposition | Bloque l'étape |
 |-------|-------------|----------------|
-| Source du `channel_id` d'un créateur | claim `channel_id` du JWT, transmis en `X-Channel-Id` (livré PR #62, étape 3) | 3, 4 |
+| Source du `channel_id` d'un créateur | claim `channel_id` du JWT, transmis en `X-Channel-Id` | 3, 4 |
 | Contenu de `GET /api/v2/auth/favorites` | `videos` réduit à `id`, `title`, `channel_id` | 11 |
-| Formulaire d'envoi | multipart `file`, `title`, `description`, `tags` ; MP4 seulement (confirmé, `API_GATEWAY.md` + OpenAPI) | 9 |
+| Formulaire d'envoi | multipart `file`, `title`, `description`, `tags` ; MP4 seulement | 9 |
 | Nom du dossier du Service Média | garder `services/upload` | 6 |
 | Durée de vie d'une réponse en cache | TTL de 30 secondes, réglable par variable d'environnement | 15 |
 | Format et taille de la queue des journaux | JSON (`timestamp`, `service`, `level`, `message`, `request_id`), 100 000 messages au plus | 16 |
