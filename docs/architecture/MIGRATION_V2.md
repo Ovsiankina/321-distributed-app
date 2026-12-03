@@ -54,15 +54,18 @@ support et la page.
 
 | Règle du cours | Source | Dans la cible |
 |----------------|--------|---------------|
-| Chaque microservice a sa propre base de données. | 06 - DB dans un système distribué, p.3 | Un seul stockage par service, un seul service par stockage : Auth → Base Auth (MariaDB) ; Catalog → Base Catalog (MariaDB, miniatures comprises) ; Service Média → Stockage vidéo (volume privé) ; Gateway et SPA n'ont aucun stockage. Le bus de messages garde ses queues dans son propre volume, auquel aucun service n'accède. |
+| Chaque microservice a sa propre base de données. | 06 - DB dans un système distribué, p.3 | Un seul stockage par service, un seul service par stockage : Auth → Base Auth (MariaDB) ; Catalog → Base Catalog (MariaDB, miniatures comprises) ; Service Média → Stockage vidéo (volume privé) ; la SPA n'a aucun stockage ; la Gateway n'a qu'un cache (Redis), privé et jetable, qui n'est la source de vérité d'aucune donnée. Le bus de messages garde ses queues dans son propre volume, auquel aucun service n'accède. |
 | (même règle, correction) | 06 - DB dans un système distribué, p.3 | Une version antérieure de cette cible montait un volume média partagé dans trois services (Upload, Catalog, Streaming) : c'était une violation de la règle. Elle est supprimée ainsi : Upload et Streaming fusionnent en un seul Service Média, seul à écrire et lire les MP4 ; la miniature est produite par Média et voyage dans le message `video.uploaded` ; le Catalog la range dans sa propre base et ne lit plus aucun fichier. |
-| Les données peuvent être partagées entre les instances d'un même microservice, et seulement entre elles. | 06 - DB dans un système distribué, p.7 | Le PVC `media-videos` est monté par les deux réplicas du Deployment `media`, et par aucun autre Deployment. C'est le seul partage de données de la cible. |
+| Les données peuvent être partagées entre les instances d'un même microservice, et seulement entre elles. | 06 - DB dans un système distribué, p.7 | Le PVC `media-videos` est monté par les deux réplicas du Deployment `media`, et par aucun autre Deployment. De même, le cache Redis est partagé par les deux réplicas de la Gateway, et par eux seuls : sans cela, chaque réplica aurait son propre cache et répondrait différemment. Ce sont les deux seuls partages de données de la cible. |
 | Chaque service peut utiliser une base d'une nature différente, adaptée à ses données. | 06 - DB dans un système distribué, p.4 | MariaDB pour les données structurées, recherchées et jointes (vidéos et tags ; comptes et favoris). Volume de fichiers pour les MP4 : gros binaires lus par plages d'octets (`Range`). Les miniatures, petites, tiennent dans une colonne BLOB. |
 | Chaque service a sa propre stack technologique, sa propre base de données, sa propre API, son propre versionning, son propre hébergement, sa propre pipeline de déploiement. | 01 - Architecture microservices, p.10 | Stack : un `requirements.txt` et un `Dockerfile` par service (seul Média embarque ffmpeg). Base : voir la première ligne. API : un préfixe par service (`/api/auth`, `/api/catalog`, `/api/upload` et `/api/stream`). Versionning : une version et une image par service. Hébergement : un Deployment et un Service Kubernetes par service. Pipeline : un workflow CI par service (déjà le cas pour Catalog et Auth sur `dev`), un manifeste par service dans `k8s/apps/`. Pas de bibliothèque partagée : chaque service a sa copie de `messaging.py`. |
 | Avantages visés : scaling optimisé, moins de couplage, résilience. | 01 - Architecture microservices, p.20 | Chaque Deployment a son nombre de réplicas ; aucun service ne connaît l'adresse d'un autre ; un service arrêté ne bloque pas les autres (voir 5.4). |
-| L'API Gateway est un proxy entre le client et les services ; elle peut prendre en charge des tâches communes (vérification des permissions, logging, cache). | 01 - Architecture microservices, p.14 | La Gateway est le seul point d'entrée (l'Ingress n'envoie `/api` qu'à elle). Elle vérifie les permissions (JWT validé, `X-User-Id` injecté, voir 4.4) et ses journaux servent à suivre l'usage de la v1 (voir 4.6). Elle n'agrège pas de réponses (le cours cite aussi ce rôle) : chaque route v2 correspond à un seul service. Pas de cache dans cette cible. |
+| L'API Gateway est un proxy entre le client et les services ; elle peut prendre en charge des tâches communes (vérification des permissions, logging, cache). | 01 - Architecture microservices, p.14 | La Gateway est le seul point d'entrée de l'API (Traefik n'envoie `/api` qu'à elle). Permissions : JWT validé, `X-User-Id` injecté (voir 4.4). Logging : elle journalise chaque requête et publie ses journaux sur le bus (voir 5.5) ; ils servent aussi à suivre l'usage de la v1 (voir 4.6). Cache : elle garde dans Redis les lectures publiques du Catalog (voir 4.7). Elle n'agrège pas de réponses (le cours cite aussi ce rôle) : chaque route v2 correspond à un seul service. |
 | Strangler pattern : une façade garde l'ancienne API pendant la migration. | 01 - Architecture microservices, p.24 | La Gateway est la façade : `/api` (v1) reste inchangée pendant que `/api/v2` est ajoutée et que les services migrent un par un derrière elle. La v1 n'est retirée qu'à la fin (voir 4.6). |
 | Un MOM fait interagir au moins deux microservices. | 02 - MOM | Média, Catalog et Auth n'échangent que par le Broker RabbitMQ (voir 2.1). |
+| Avantages d'un MOM : découplage, asynchronisme, tolérance aux pannes, lissage de la charge. | 02 - MOM, p.31 | Valables aussi pour les journaux (voir 5.5) : un service ne connaît pas Logstash, n'attend pas qu'il ait traité le journal, et Logstash arrêté retrouve les journaux dans sa queue à son retour. |
+| Inconvénient d'un MOM : suivre le parcours complet d'une opération est parfois compliqué. | 02 - MOM, p.32 | C'est le rôle des journaux centralisés : la Gateway attribue un `request_id` à chaque requête et le transmet ; tous les journaux d'une même requête se retrouvent dans Elasticsearch avec cet identifiant, et chaque message porte déjà son `event_id`. |
+| Composants d'un système distribué : proxy inverse et répartiteur de charge, cache, MOM, journaux, surveillance, orchestrateur. | Exercice 03 - Composants d'un système distribué | Traefik (proxy inverse, répartiteur de charge), Redis (cache), RabbitMQ (MOM), Logstash et Elasticsearch (journaux), Prometheus et Grafana (surveillance), Kubernetes (orchestrateur). Voir 7 et 7.6. |
 | Saga : une suite de transactions locales liées par des événements, avec des actions de compensation ; orchestration ou chorégraphie. | 06 - DB dans un système distribué, p.12 à 18 | Le flux d'upload est une saga par chorégraphie (voir 2.2). |
 
 **Appels directs entre services.** Le cours les tolère (01 - Architecture
@@ -70,6 +73,11 @@ microservices, p.7 : « Ils peuvent également communiquer entre eux
 directement »). L'équipe choisit une règle plus stricte : aucun microservice
 n'appelle un autre microservice, tout passe par le MOM, pour supprimer le
 couplage temporel que montre aujourd'hui l'appel d'Upload au Catalog.
+
+**Appels de la plateforme.** Les sondes Kubernetes (`/health`) et Prometheus
+(`/metrics`) appellent chaque pod. Ce ne sont pas des appels entre
+microservices : aucun service n'attend la réponse d'un autre, et un service
+reste utilisable si Prometheus est arrêté. La règle ci-dessus ne les vise pas.
 
 ### 2.1 Le MOM dans le vocabulaire du cours
 
@@ -154,17 +162,23 @@ asynchrone, déploiement Kubernetes).
 | Conteneur | Rôle | Stack | Statut |
 |-----------|------|-------|--------|
 | Application web | SPA : accueil, recherche, lecteur, connexion, favoris. N'appelle que `/api/v2`. | React, TypeScript, servie par nginx | existe, + Dockerfile nginx |
-| API Gateway | Point d'entrée unique. Garde `/api` (v1), ajoute `/api/v2` : valide le JWT, injecte `X-User-Id`, transmet `Range`, diffuse les corps en flux, route l'upload et la lecture vers Média. | Python 3.12, FastAPI, httpx | existe, étendue |
+| API Gateway | Point d'entrée unique. Garde `/api` (v1), ajoute `/api/v2` : valide le JWT, injecte `X-User-Id`, transmet `Range`, diffuse les corps en flux, route l'upload et la lecture vers Média. Met en cache les lectures publiques du Catalog et publie ses journaux sur le bus. | Python 3.12, FastAPI, httpx, redis, aio-pika | existe, étendue |
+| Cache de la Gateway | Copies temporaires des réponses publiques du Catalog, avec expiration (TTL). Privé à la Gateway. | Redis 7 | nouveau |
 | Service Auth | Comptes, émission du JWT, favoris. Tient une copie locale des vidéos connues, alimentée par les événements. | Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika | existe, étendu |
 | Base Auth | `users`, `favorites`, `video_refs` | MariaDB 11 | existe, tables ajoutées |
 | Service Catalog | Métadonnées, recherche, miniatures (servies depuis sa base). Consomme `video.uploaded`, publie `video.published`, `video.removed` et `video.rejected`. N'accède à aucun fichier vidéo. | Python 3.12, FastAPI, SQLAlchemy, aio-pika | existe, étendu (ffmpeg retiré) |
 | Base Catalog | `videos` (miniature en colonne BLOB), `tags` | MariaDB 11 | existe, colonne ajoutée |
 | Service Média | Reçoit les uploads, écrit le MP4 dans son volume, crée la miniature (ffmpeg), publie `video.uploaded`, répond `202 Accepted`. Sert `/api/stream/{id}` avec `Range` (206). Consomme `video.rejected` et supprime alors le fichier. | Python 3.12, FastAPI, ffmpeg, aio-pika (port 8003) | squelette Upload (`services/upload`) étendu |
 | Stockage vidéo | Fichiers MP4. Privé au Service Média : seuls ses réplicas le montent. | Volume privé (PVC) | remplace le bind mount `datasets/videos` du Catalog |
-| Bus de messages | Le MOM : exchange topic `stream321.events`, une queue durable par service Subscriber. | RabbitMQ 3 (AMQP 0-9-1) | nouveau |
+| Bus de messages | Le MOM : exchange topic `stream321.events`, une queue durable par service Subscriber ; exchange `stream321.logs` pour les journaux, une queue bornée. | RabbitMQ 3 (AMQP 0-9-1) | nouveau |
+
+Traefik (proxy inverse) et les outils d'observabilité (Prometheus, Grafana,
+Logstash, Elasticsearch) ne sont pas des conteneurs de Stream321 : ce sont des
+outils de la plateforme, décrits en 7.
 
 **Règle : aucun microservice n'appelle un autre microservice.** Les seuls appels
-HTTP partent du navigateur vers la Gateway, puis de la Gateway vers un service.
+HTTP applicatifs partent du navigateur vers la Gateway, puis de la Gateway vers
+un service.
 Entre services, l'information circule uniquement par le bus de messages.
 **Chaque stockage a un seul service propriétaire** : aucun volume ni aucune
 base n'est monté ou lu par deux services différents.
@@ -173,7 +187,10 @@ base n'est monté ou lu par deux services différents.
 |--------|--------|----------|
 | Navigateur → Gateway → service | synchrone, HTTP | lister le catalogue, se connecter, lire une vidéo, envoyer un fichier |
 | Service → son propre stockage | synchrone, local au service | SQL d'Auth et du Catalog vers leur base, fichiers MP4 de Média dans son volume |
+| Gateway → son cache | synchrone, local à la Gateway | une liste du catalogue déjà demandée il y a moins de 30 secondes |
 | Service → bus → service | asynchrone, AMQP | Média annonce une vidéo au Catalog, le Catalog annonce une vidéo publiée à Auth ou rejette une vidéo auprès de Média |
+| Gateway et services → bus → Logstash | asynchrone, AMQP | chaque requête traitée et chaque erreur deviennent un journal |
+| Prometheus → `/metrics` de chaque pod | synchrone, plateforme | nombre de requêtes et durées par route, messages en attente dans les queues |
 
 Conséquences concrètes :
 
@@ -301,6 +318,29 @@ plusieurs centaines de Mo, c'est inutilisable. La v2 utilise une variante
    routeurs v1 (`routers/auth.py`, `catalog.py`, `streaming.py`, `subtitles.py`,
    `home.py`) sont supprimés. `/api/*` hors `/api/v2` répond alors 404.
 
+### 4.7 Cache des lectures publiques
+
+Le cours cite le cache parmi les tâches communes de la Gateway (01 -
+Architecture microservices, p.14). Le catalogue est lu bien plus souvent qu'il
+ne change : la Gateway garde ses réponses dans Redis pendant une durée courte.
+
+| Requête | Mise en cache |
+|---------|---------------|
+| `GET /api/v2/catalog/*`, réponse `200` en JSON, sans JWT | oui, pendant le TTL |
+| Toute route v1 (`/api/*` hors `/api/v2`) | non : la v1 ne change pas |
+| `/api/v2/auth/*`, `/api/v2/upload/*`, toute requête avec un JWT | non : la réponse dépend de l'utilisateur |
+| `/api/v2/stream/*` | non : un MP4 ne passe jamais par Redis |
+| Méthode autre que `GET`, réponse autre que `200` | non |
+
+- Clé : la méthode, le chemin et les paramètres triés. Valeur : le type de
+  contenu et le corps.
+- Pas d'invalidation : une entrée expire seule. Une vidéo publiée ou retirée
+  apparaît au plus tard après le TTL (cohérence à terme, comme `video_refs`).
+- **Le cache est facultatif.** Redis injoignable ou en erreur : la Gateway
+  journalise un avertissement et appelle le Catalog. Sans `GATEWAY_REDIS_URL`,
+  le cache est désactivé : c'est le cas par défaut en développement.
+- Redis appartient à la Gateway seule. Aucun service n'y lit ni n'y écrit.
+
 ## 5. Contrat du bus de messages
 
 Vocabulaire et modes (Queue ou Topic) : voir 2.1.
@@ -415,6 +455,37 @@ enveloppe. L'en-tête AMQP `message_id` reprend `event_id`.
 | Catalog arrêté, lecture d'une vidéo | sans objet (aucun service de lecture) | Média sert le fichier sans consulter le Catalog. |
 | Broker arrêté | sans objet | Média ne peut pas publier : il supprime le fichier écrit et répond `503`. Les lectures (catalogue, vidéos, favoris) continuent. |
 
+### 5.5 Journaux sur le bus
+
+Les journaux empruntent le même Broker que les événements, dans un exchange à
+part. Ils ne suivent pas les garanties de 5.3 : un journal perdu n'a pas de
+conséquence métier, un événement perdu en a.
+
+| | Événements (`stream321.events`) | Journaux (`stream321.logs`) |
+|-|---------------------------------|------------------------------|
+| Publisher | Média, Catalog | Gateway, Auth, Catalog, Média |
+| Subscriber | Catalog, Auth, Média | Logstash seulement |
+| Clé de routage | `video.uploaded`, etc. | `<service>.<niveau>`, par exemple `catalog.error` |
+| Queue | une par service, durable, sans limite | `logstash.logs`, 100 000 messages au plus, les plus anciens abandonnés (`x-overflow: drop-head`) |
+| Message | persistant, confirmé par le Broker | non persistant, sans confirmation |
+| Si le Broker est arrêté | l'upload répond une erreur | le journal reste sur la sortie standard, la requête aboutit |
+
+- Mode Queue (point à point) : un seul Subscriber, Logstash, traite chaque
+  journal une fois.
+- Contenu, en JSON : `timestamp` (ISO 8601, UTC), `service`, `level`,
+  `message`, `request_id`, et les champs propres au journal (route, code,
+  durée pour une requête ; `event_id` pour un message traité).
+- `request_id` : la Gateway en crée un par requête et le transmet aux services
+  dans l'en-tête `X-Request-Id`. Comme pour `X-User-Id`, une valeur envoyée
+  par le client est remplacée.
+- Les Publishers déclarent l'exchange. Logstash déclare la queue, sa limite et
+  sa liaison (clé `#`). L'ordre de démarrage n'a pas d'importance.
+- La borne de la queue protège les événements : si Logstash s'arrête
+  longtemps, la queue de journaux ne remplit pas le disque du Broker, ce qui
+  bloquerait aussi les Publishers de `stream321.events`.
+- Un journal ne contient jamais de mot de passe, de JWT ni de corps de
+  requête.
+
 ## 6. Changements service par service
 
 Chaque service garde sa propre copie d'un petit module `messaging.py`
@@ -443,6 +514,16 @@ déployable seul.
    `test_v2_stream.py` (`Range` transmis, 206 renvoyé). Les tests v1 existants
    ne changent pas.
 8. `README.md`, `docker-compose.yml` : nouvelles variables.
+9. `requirements.txt` : ajouter `redis`, `aio-pika` et `prometheus-client`.
+10. `app/cache.py` (nouveau) : lecture et écriture dans Redis
+    (`redis.asyncio`), règles de 4.7. Variables `GATEWAY_REDIS_URL` (vide :
+    cache désactivé) et `GATEWAY_CACHE_TTL_SECONDS` (défaut `30`). Toute
+    erreur Redis est journalisée puis ignorée. `forward_v2` consulte le cache
+    avant d'appeler le Catalog. `tests/test_v2_cache.py` : présence, absence,
+    expiration, Redis arrêté, requête avec JWT jamais servie depuis le cache.
+11. Journaux et métriques : voir 6.6. La Gateway crée en plus le `request_id`
+    et pose `X-Request-Id` sur chaque requête transmise ; elle compte les
+    requêtes par version d'API (`v1`, `v2`), ce qui sert à 4.6.
 
 ### 6.2 Auth (`services/auth/`)
 
@@ -687,6 +768,32 @@ ne partage qu'avec ses propres réplicas.
    `try_files $uri /index.html` pour les routes de la SPA. nginx ne fait pas
    proxy de `/api` : l'Ingress s'en charge.
 
+### 6.6 Journaux et métriques (Gateway, Auth, Catalog, Média)
+
+Même travail dans les quatre, sans code partagé : chacun garde sa copie, comme
+pour `messaging.py`.
+
+1. **Journaux.** Un `logging.Handler` qui publie chaque journal sur
+   `stream321.logs` selon 5.5 (JSON, clé `<service>.<niveau>`, message non
+   persistant, sans attendre de confirmation). Il s'ajoute au handler de la
+   sortie standard, qui reste en place. Une erreur de publication est ignorée :
+   elle ne doit ni faire échouer la requête ni produire un nouveau journal sur
+   le bus.
+2. **`request_id`.** Un middleware lit `X-Request-Id` (posé par la Gateway) et
+   l'ajoute à tous les journaux de la requête. Un Subscriber journalise
+   l'`event_id` du message qu'il traite.
+3. **Métriques.** Route `GET /metrics` au format Prometheus
+   (`prometheus-client`), hors du préfixe `/api` : nombre de requêtes et
+   durées par route et par code ; pour un Subscriber, nombre de messages
+   traités et rejetés. La Gateway ne route jamais `/metrics` : la route n'est
+   joignable que depuis le cluster.
+4. `/health` et `/metrics` ne sont pas journalisés : les sondes et Prometheus
+   les appellent en continu.
+5. Tests par service : un journal publié a les champs de 5.5 ; le Broker
+   arrêté, la requête aboutit ; `/metrics` répond `200` et compte une requête.
+6. En local, chaque `docker-compose.yml` fonctionne sans Logstash ni
+   Prometheus : les journaux restent sur la sortie standard.
+
 ## 7. Kubernetes
 
 ### 7.1 Objets
@@ -694,11 +801,14 @@ ne partage qu'avec ses propres réplicas.
 | Objet | Nom | Rôle |
 |-------|-----|------|
 | Namespace | `stream321` | isole toute l'application |
+| Namespace | `observability` | isole les outils de métriques et de journaux (voir 7.6) |
 | Deployment + Service ClusterIP | `spa` (x2), `gateway` (x2), `auth` (x2), `catalog` (x2) | services sans état, sondes sur `/health` ; le Catalog n'a plus aucun volume |
 | Deployment + Service ClusterIP | `media` (x2), image construite depuis `services/upload` | Service Média, sondes sur `/health` ; seul à monter le PVC `media-videos` |
 | StatefulSet + PVC + Service | `auth-db`, `catalog-db` (MariaDB 11), `rabbitmq` (RabbitMQ 3), x1 chacun | données persistantes, une base par service |
 | PersistentVolumeClaim | `media-videos` (ReadWriteMany) | Stockage vidéo, privé au Service Média, partagé entre ses deux réplicas |
-| Ingress (NGINX Ingress Controller) | `stream321` | seule entrée externe : `/` vers `spa`, `/api` vers `gateway` |
+| Deployment + Service LoadBalancer | `traefik` (x2) | proxy inverse et répartiteur de charge : seule entrée externe, termine TLS (voir 7.5) |
+| Ingress (classe `traefik`) | `stream321` | routes de l'entrée : `/` vers `spa`, `/api` vers `gateway` |
+| Deployment + Service ClusterIP | `redis` (Redis 7), x1 | cache de la Gateway ; aucun PVC, aucune persistance : son contenu est jetable |
 | ConfigMap | `stream321-config` | URLs des services par DNS du cluster, noms de queues, chemins |
 | Secret | `stream321-secrets` | clé privée JWT (Auth), clé publique JWT (Gateway), mots de passe des bases et du broker |
 
@@ -733,7 +843,18 @@ k8s/
     auth.yaml
     catalog.yaml           # aucun volume
     media.yaml             # Deployment media (x2) + PVC media-videos
-  ingress.yaml
+  cache/
+    redis.yaml             # Deployment + Service ; utilisé par apps/gateway.yaml seulement
+  ingress/
+    traefik.yaml           # Deployment (x2), Service LoadBalancer, ServiceAccount et droits de lecture
+    ingress.yaml           # routes / et /api
+  observability/           # namespace observability, voir 7.6
+    namespace.yaml
+    secret.example.yaml
+    prometheus.yaml        # StatefulSet + PVC, ConfigMap de collecte, droits de lecture des pods
+    elasticsearch.yaml     # StatefulSet + PVC
+    logstash.yaml          # Deployment + ConfigMap du pipeline
+    grafana.yaml           # Deployment + ConfigMaps (sources, tableaux de bord)
 ```
 
 ### 7.3 Découverte de services
@@ -753,6 +874,7 @@ data:
   GATEWAY_UPLOAD_URL: http://media:8003
   GATEWAY_STREAMING_URL: http://media:8003
   AMQP_HOST: rabbitmq
+  GATEWAY_REDIS_URL: redis://redis:6379/0
 ```
 
 Les URLs AMQP contiennent des identifiants : les construire dans le manifeste à
@@ -810,17 +932,25 @@ le Catalog range chaque miniature dans sa base, sans lire de fichier (voir
 `docker compose cp ../../datasets/videos/. upload:/data/videos/`, puis
 `docker compose exec upload python -m app.announce`.
 
-### 7.5 Ingress
+### 7.5 Entrée du cluster : Traefik
+
+Traefik est le proxy inverse et le répartiteur de charge du cluster : deux
+réplicas, un Service de type `LoadBalancer`, le seul de la cible. Il termine
+TLS et répartit les requêtes entre les pods prêts. Il ne remplace pas la
+Gateway : Traefik ne connaît que deux routes, la Gateway garde le JWT, le
+routage `/api/v2` et le cache.
+
+| | Traefik (proxy inverse) | API Gateway |
+|-|-------------------------|-------------|
+| Reçoit | tout le trafic externe | seulement `/api`, envoyé par Traefik |
+| Décide selon | l'hôte et le préfixe du chemin | la route, la version d'API, le JWT |
+| Tâches | TLS, répartition de charge, retrait des pods non prêts | permissions, en-têtes d'identité, cache, journaux d'accès |
+| Connaît les services | non : `spa` et `gateway` seulement | oui : Auth, Catalog, Média |
 
 ```yaml
-# k8s/ingress.yaml (extrait)
-metadata:
-  annotations:
-    nginx.ingress.kubernetes.io/proxy-body-size: "2g"         # uploads
-    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
-    nginx.ingress.kubernetes.io/proxy-buffering: "off"        # streaming
+# k8s/ingress/ingress.yaml (extrait)
 spec:
-  ingressClassName: nginx
+  ingressClassName: traefik
   rules:
     - http:
         paths:
@@ -828,8 +958,89 @@ spec:
           - { path: /,    pathType: Prefix, backend: { service: { name: spa, port: { number: 80 } } } }
 ```
 
-Seul l'Ingress est joignable de l'extérieur. Aucun Service n'est de type
-`NodePort` ou `LoadBalancer`.
+- Traefik lit les objets Ingress par l'API Kubernetes : son ServiceAccount a
+  les droits de lecture nécessaires.
+- Envois et lecture en flux : Traefik ne met pas les corps en tampon tant que
+  son middleware `buffering` n'est pas activé ; ne pas l'activer. Le délai de
+  lecture de l'entrée (`respondingTimeouts.readTimeout`) doit couvrir un envoi
+  de 2 Go : le relever, et vérifier sa valeur par défaut dans la documentation
+  de la version déployée.
+- Métriques de Traefik activées (`--metrics.prometheus=true`) pour 7.6.
+- Seul le Service de Traefik est joignable de l'extérieur. Tous les autres
+  Services sont `ClusterIP` ; aucun n'est de type `NodePort`.
+
+### 7.6 Observabilité
+
+Namespace `observability`, séparé de l'application : ces outils se déploient,
+se redémarrent et se suppriment sans toucher à `stream321`.
+
+| Objet | Nom | Rôle |
+|-------|-----|------|
+| StatefulSet + PVC + Service | `prometheus`, x1 | interroge `/metrics` et garde les séries temporelles |
+| Deployment + Service ClusterIP | `logstash` (Logstash 8), x1 | consomme `logstash.logs`, met en forme, indexe |
+| StatefulSet + PVC + Service | `elasticsearch` (Elasticsearch 8), x1 | index des journaux, un par jour |
+| Deployment + Service ClusterIP | `grafana`, x1 | tableaux de bord ; sources et tableaux fournis par ConfigMap, donc sans état |
+| Secret | `observability-secrets` | compte RabbitMQ de Logstash, comptes Elasticsearch et Grafana |
+
+**Métriques (pull).** Prometheus découvre les pods par l'API Kubernetes et
+interroge ceux qui portent l'annotation `prometheus.io/scrape: "true"`.
+
+```yaml
+# k8s/observability/prometheus.yaml (extrait de la ConfigMap)
+scrape_configs:
+  - job_name: stream321
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: { names: [stream321] }
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: "true"
+```
+
+| Cible | Port, chemin | Ce qu'on y lit |
+|-------|--------------|----------------|
+| `gateway`, `auth`, `catalog`, `media` | port du service, `/metrics` | requêtes, erreurs et durées par route |
+| `rabbitmq` | 15692, `/metrics` (plugin `rabbitmq_prometheus`) | messages en attente par queue, dont `logstash.logs` |
+| `traefik` | port de métriques | requêtes par entrée et par service, pods retirés |
+
+- Le ServiceAccount de Prometheus a le droit de lister les pods de
+  `stream321` (Role et RoleBinding dans ce namespace).
+- Un service ne connaît pas Prometheus : il ne fait que répondre. Prometheus
+  arrêté, l'application fonctionne.
+
+**Journaux.** Logstash est le Subscriber de `stream321.logs` (voir 5.5).
+
+```text
+# k8s/observability/logstash.yaml (extrait du pipeline)
+input {
+  rabbitmq {
+    host => "rabbitmq.stream321.svc.cluster.local"
+    user => "${AMQP_USER}"  password => "${AMQP_PASSWORD}"
+    exchange => "stream321.logs"  exchange_type => "topic"  key => "#"
+    queue => "logstash.logs"  durable => true
+    arguments => { "x-max-length" => 100000  "x-overflow" => "drop-head" }
+  }
+}
+output {
+  elasticsearch {
+    hosts => ["https://elasticsearch:9200"]
+    index => "stream321-logs-%{+YYYY.MM.dd}"
+  }
+}
+```
+
+- Logstash joint RabbitMQ par son nom DNS complet, d'un namespace à l'autre.
+  Un Secret ne traverse pas les namespaces : Logstash a son propre compte
+  RabbitMQ, limité à la lecture de `logstash.logs`, dans
+  `observability-secrets`.
+- Elasticsearch 8 active TLS et l'authentification par défaut : Logstash et
+  Grafana s'y connectent en HTTPS, avec leur compte.
+
+**Grafana.** Deux sources de données, Prometheus et Elasticsearch, et pas de
+Kibana : un seul outil pour les métriques et les journaux. Grafana n'a pas de
+route dans l'Ingress ; on y accède par
+`kubectl -n observability port-forward svc/grafana 3000`.
 
 ## 8. Plan de migration
 
@@ -851,17 +1062,25 @@ d'un même service peuvent être des commits successifs sur la même branche (vo
 | 10 | Catalog : retrait de tout accès aux fichiers (6.3 étapes 3 à 6, 13 ; fin du repli de l'étape 8) | Le Catalog démarre sans aucun volume, avec une image sans ffmpeg ; miniatures et qualités inchangées dans `/api/catalog/videos` et `/api/v2/catalog/videos` ; `CATALOG_VIDEOS_DIR` n'apparaît plus dans `services/catalog`. | une base par microservice |
 | 11 | Auth : favoris, `video_refs`, Subscriber (6.2 étapes 2 à 8) | Favori sur une vidéo existante : 201 ; inconnue : 404 ; même résultat avec le Catalog arrêté ; une vidéo uploadée devient ajoutable en favori. | MOM (troisième service), aucun appel direct |
 | 12 | SPA en v2 : `API_BASE`, favoris, page d'upload, Dockerfile nginx (6.5 étapes 2 à 5) | Plus aucun appel `/api/` hors `/api/v2` dans `frontend/src` ; parcours complet (connexion, lecture, favori, upload) en v2. | API Gateway |
-| 13 | Kubernetes : manifestes `k8s/` (section 7) | `kubectl apply -k k8s/` ; tous les pods prêts ; l'application fonctionne par l'Ingress seulement ; supprimer un pod du Catalog ou de Média ne coupe pas le service ; `media-videos` n'est référencé que par `apps/media.yaml`. | déploiement cible, une base par microservice |
+| 13 | Kubernetes : manifestes `k8s/` de l'application et entrée Traefik (7.1 à 7.5) | `kubectl apply -k k8s/` ; tous les pods prêts ; l'application fonctionne par Traefik seulement, aucun autre Service n'est joignable de l'extérieur ; supprimer un pod du Catalog ou de Média ne coupe pas le service ; `media-videos` n'est référencé que par `apps/media.yaml`. | déploiement cible, une base par microservice |
 | 14 | Dépréciation puis retrait de la v1 (4.6) | Contrat v1 marqué `deprecated`, puis routeurs v1 supprimés de la Gateway ; tests et contrat à jour. | API Gateway |
+| 15 | Gateway : cache Redis des lectures publiques du Catalog (4.7 ; 6.1 étapes 9, 10) | Deux `GET /api/v2/catalog/videos` de suite : le second n'atteint pas le Catalog ; après le TTL, le Catalog est de nouveau appelé ; Redis arrêté, la route répond toujours ; une requête avec JWT n'est jamais servie depuis le cache. | tâche commune de la Gateway (cache) |
+| 16 | Journaux sur le bus : handler dans la Gateway et les trois services, Logstash et Elasticsearch en compose dédié (5.5 ; 6.1 étape 11 ; 6.6 étapes 1, 2) | Une requête produit un journal de la Gateway et un du service, retrouvés dans Elasticsearch avec le même `request_id` ; Logstash arrêté, les requêtes aboutissent et les journaux attendent dans `logstash.logs` ; RabbitMQ arrêté, les lectures aboutissent. | MOM, surveillance |
+| 17 | Métriques : `/metrics` dans la Gateway et les trois services (6.6 étape 3) | `/metrics` répond depuis le réseau du service et compte les requêtes par route ; `/metrics` demandé par l'entrée publique ne renvoie aucune métrique. | surveillance |
+| 18 | Kubernetes : `redis` et namespace `observability` (7.1, 7.6) | Toutes les cibles de Prometheus sont actives (Gateway, Auth, Catalog, Média, RabbitMQ, Traefik) ; Grafana montre les requêtes par route, la longueur des queues et les journaux ; supprimer le namespace `observability` ne coupe pas l'application. | déploiement cible, surveillance |
+
+Les étapes 15 à 18 ne dépendent pas de l'étape 14 : elles peuvent la précéder.
+L'étape 18 demande les étapes 13, 15, 16 et 17.
 
 Récapitulatif des exigences :
 
 | Exigence | Satisfaite par les étapes |
 |----------|---------------------------|
-| API Gateway, point d'entrée unique | 1, 2, 4, 5, 12, 13 (Ingress `/api` → Gateway seulement) |
-| MOM utilisé par au moins deux microservices | 7, 8, 9 (Média et Catalog), 11 (Auth en plus) |
+| API Gateway, point d'entrée unique | 1, 2, 4, 5, 12, 13 (Traefik `/api` → Gateway seulement), 15 (cache) |
+| MOM utilisé par au moins deux microservices | 7, 8, 9 (Média et Catalog), 11 (Auth en plus), 16 (journaux) |
 | Aucun appel direct entre microservices | 6, 9, 11 |
 | Une base par microservice, aucun stockage partagé entre services | 6, 8, 10, 13 |
+| Outils de surveillance | 16, 17, 18 |
 | Présentation de la stack et des composants | [`README.md`](README.md) et les deux workspaces C4 |
 
 ## 9. Limites acceptées et hors périmètre
@@ -878,18 +1097,36 @@ La cible n'est volontairement pas parfaite. Ces points sont connus et assumés :
   (quelques dizaines de ko, 256 ko au plus), jamais la vidéo.
 - **Limite de tentatives de login en mémoire**, par réplica : avec deux
   réplicas d'Auth, la limite réelle est jusqu'à deux fois plus haute.
-- **Bases et Broker en une seule instance** : pas de haute disponibilité des
-  données. Un arrêt de RabbitMQ bloque l'upload (pas les lectures).
+- **Bases, Broker, Redis, Prometheus et Elasticsearch en une seule
+  instance** : pas de haute disponibilité des données. Un arrêt de RabbitMQ
+  bloque l'upload (pas les lectures) et interrompt la collecte des journaux ;
+  un arrêt de Redis ralentit le catalogue sans le couper.
 - **Confiance dans les en-têtes d'identité** : les services croient
   `X-User-Id` parce que seuls les pods du cluster peuvent les joindre
-  (Services ClusterIP). Aucune NetworkPolicy n'est prévue.
+  (Services ClusterIP). Aucune NetworkPolicy n'est prévue : le namespace
+  `observability` joint lui aussi les pods de `stream321` (`/metrics`,
+  RabbitMQ).
 - **Fichier orphelin après `video.removed`** : seul Auth s'abonne à
   `video.removed`. Le MP4 d'une vidéo retirée du catalogue reste dans le
   Stockage vidéo. Média pourra s'y abonner plus tard, avec sa propre queue,
   sans toucher au Catalog (mode Topic).
 - **Pas de conversion vidéo** : un seul fichier MP4 par vidéo ; le paramètre
   `quality` est validé mais ne change rien.
-- **Pas d'observabilité** : ni métriques, ni traces, ni journaux centralisés.
+- **Réponses en cache périmées** : une vidéo retirée reste visible dans le
+  catalogue jusqu'à la fin du TTL (30 secondes proposées). Pas d'invalidation
+  par message : la Gateway ne consomme aucun événement.
+- **Journaux au mieux** : un journal est perdu si le Broker est arrêté ou si
+  `logstash.logs` est pleine. C'est voulu : les journaux ne doivent jamais
+  bloquer les événements métier, qui partagent le même Broker.
+- **Journaux centralisés pour quatre composants seulement** : Gateway, Auth,
+  Catalog et Média. Ceux de Traefik, de la SPA, des bases et du Broker
+  restent sur la sortie standard des pods (`kubectl logs`). Un agent par nœud
+  (Fluent Bit, Filebeat) les couvrirait tous, sans passer par le bus.
+- **Observabilité partielle** : métriques et journaux, mais ni traces
+  distribuées, ni alertes. Le `request_id` relie les journaux d'une requête,
+  pas ceux d'une saga entière (pour elle, suivre le `video_id`).
+- **Grafana non exposé** : accès par `kubectl port-forward` seulement, sans
+  compte par utilisateur.
 - **Hors périmètre** : services Subtitles et Recommendation, HLS, outil de
   migration de schéma (Alembic). Le Catalog ne détecte plus les qualités et
   les langues de sous-titres par la présence de fichiers : elles viennent du
@@ -916,3 +1153,9 @@ avant l'étape concernée :
 | Identifiant d'une vidéo uploadée | UUID hexadécimal généré par Média | 9 |
 | Vidéos supprimées du catalogue | `video.removed` émis quand la synchronisation des fixtures retire une vidéo ; Auth supprime aussi les favoris associés | 8, 11 |
 | RabbitMQ en local avant Kubernetes | Compose dédié, sur le modèle des autres services | 7 |
+| TLS de l'entrée | Certificat autosigné dans un Secret `stream321-tls`, pour la démonstration | 13 |
+| Durée de vie d'une réponse en cache | `GATEWAY_CACHE_TTL_SECONDS=30` ; miniatures non mises en cache (réponses JSON seulement) | 15 |
+| Format et borne des journaux | Champs de 5.5 ; queue `logstash.logs` limitée à 100 000 messages ; niveau `INFO` et plus | 16 |
+| En-tête de corrélation | `X-Request-Id`, UUID créé par la Gateway, une valeur du client étant remplacée | 16 |
+| Bibliothèque de métriques | `prometheus-client` ; noms `http_requests_total` et `http_request_duration_seconds`, étiquettes `route`, `method`, `status` | 17 |
+| Rétention | Index Elasticsearch par jour, 7 jours gardés ; 15 jours de métriques dans Prometheus | 18 |
