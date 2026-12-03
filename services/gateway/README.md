@@ -14,9 +14,9 @@ Contrat : [`docs/API_GATEWAY.md`](../../docs/API_GATEWAY.md), [`docs/api/gateway
 | `* /api/auth/*` | Proxy transparent vers `GATEWAY_AUTH_URL` (E1-05 auth) |
 | `GET /api/stream/*` | Proxy transparent vers `GATEWAY_STREAMING_URL` (E1-05 streaming MP4) |
 | `* /api/subtitles/*` | Proxy transparent vers `GATEWAY_SUBTITLES_URL` |
-| Autre `/api/*` | **404** `Route inconnue` |
-
-Upload (E1-05) : story ultérieure (`feat/gateway-proxy-upload`).
+| `/api/v2/auth/*`, `/api/v2/catalog/*`, `/api/v2/stream/*` | Proxy v2 (`forward_v2`, corps en flux, `X-Forwarded-Prefix`) |
+| `POST /api/v2/upload/videos` | JWT vérifié, en-têtes `X-User-Id` / `X-Channel-Id` vers Média (403 si pas créateur) |
+| Autre `/api/*` | **404** `Route inconnue` ; v1 reçoit `Deprecation: true` |
 
 ## Port (E0-04)
 
@@ -25,7 +25,7 @@ Upload (E1-05) : story ultérieure (`feat/gateway-proxy-upload`).
 | Local (uvicorn) | `http://127.0.0.1:8000` |
 | Docker (compose) | `http://127.0.0.1:${GATEWAY_PORT:-8000}` |
 
-Référence microservices internes (non exposés au client) : catalog **8002**, streaming **8003**, upload **8003** (service distinct, hors proxy gateway actuel), auth **8001**, subtitles **8004**.
+Référence microservices internes : catalog **8002**, Média (upload + stream) **8003**, auth **8001**, subtitles **8004**.
 
 ## Développement local
 
@@ -37,7 +37,9 @@ pip install -r requirements.txt
 export GATEWAY_CATALOG_URL=http://127.0.0.1:8002
 export GATEWAY_AUTH_URL=http://127.0.0.1:8001
 export GATEWAY_STREAMING_URL=http://127.0.0.1:8003
+export GATEWAY_UPLOAD_URL=http://127.0.0.1:8003
 export GATEWAY_SUBTITLES_URL=http://127.0.0.1:8004
+export GATEWAY_JWT_PUBLIC_KEY="$(openssl pkey -in /chemin/auth-private.pem -pubout)"
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -79,3 +81,7 @@ docker compose up --build
 | `GATEWAY_STREAMING_TIMEOUT_SECONDS` | `30.0` | Timeout HTTP vers Streaming (fichiers plus longs) |
 | `GATEWAY_SUBTITLES_URL` | `http://127.0.0.1:8004` | Base URL du service Subtitles |
 | `GATEWAY_SUBTITLES_TIMEOUT_SECONDS` | `5.0` | Timeout HTTP vers Subtitles |
+| `GATEWAY_UPLOAD_URL` | `http://127.0.0.1:8003` | Base URL du service Média (upload) |
+| `GATEWAY_UPLOAD_TIMEOUT_SECONDS` | `120.0` | Timeout HTTP vers Média |
+| `GATEWAY_JWT_PUBLIC_KEY` | vide | PEM Ed25519 (Auth) ; requis pour les routes v2 protégées |
+| `GATEWAY_JWT_ISSUER` / `GATEWAY_JWT_AUDIENCE` | `stream321-auth` / `stream321-api` | Claims JWT (R7) |

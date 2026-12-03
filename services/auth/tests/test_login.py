@@ -12,6 +12,7 @@ def test_seeded_creator_can_log_in(client):
     body = response.json()
     assert body["email"] == SEEDED_EMAIL
     assert_matches_gateway_schema(body, LOGIN_PATH, "post", "200")
+    assert decode(body["token"])["channel_id"] == "UCcreateurDeTest00000001"
 
 
 def test_login_returns_a_token_for_the_registered_user(client):
