@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Docs : spec v2 servie progressivement ; upload étape 9 confirmé (`API_GATEWAY.md`) ; décisions `channel_id` et formulaire d'envoi ; plan §8.1 (ordre 1/2-9, intégration backend, doc avant code) ; note R9 `bookworm`.
+
 ### Added
 
 - RabbitMQ local : `services/rabbitmq` (AMQP 5672 et console 15672 sur localhost, utilisateur `stream`). Auth, Catalog et Média déclarent l'exchange `stream321.events` quand leur `*_AMQP_URL` est défini.
