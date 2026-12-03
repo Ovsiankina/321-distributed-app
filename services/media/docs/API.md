@@ -1,4 +1,4 @@
-# API du service média
+# API du Service Média
 
 Le service sert l'envoi et la lecture. La Gateway est le seul client public. Ce service lit `X-User-Id` et `X-Channel-Id`. Il ne vérifie pas le JWT et n'appelle pas le catalog.
 

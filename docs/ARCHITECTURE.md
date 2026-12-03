@@ -76,16 +76,17 @@ Neuf conteneurs (au sens C4) forment Stream321.
 | Base Auth | Tables `users`, `favorites`, `video_refs`, `processed_events` | MariaDB 11 | | 3306 |
 | Service Catalog | Métadonnées, recherche, miniatures servies depuis sa base. N'accède à aucun fichier vidéo. | Python 3.12, FastAPI, SQLAlchemy, aio-pika | `services/catalog/` | 8002 |
 | Base Catalog | Tables `videos` (miniature en colonne BLOB), `tags`, `processed_events` | MariaDB 11 | | 3306 |
-| Service Média | Reçoit les envois, écrit le MP4, crée la miniature (ffmpeg), sert la lecture avec `Range` (206). | Python 3.12, FastAPI, ffmpeg, aio-pika | `services/upload/` | 8003 |
+| Service Média | Reçoit les envois (202), écrit le MP4, crée la miniature (ffmpeg), publie `video.uploaded`, sert la lecture avec `Range` (206), consomme `video.rejected`. | Python 3.12, FastAPI, ffmpeg, aio-pika | `services/media/` | 8003 |
 | Stockage vidéo | Fichiers `{video_id}.mp4`. Privé au Service Média. | Volume (PVC `media-videos`) | | |
 | Bus de messages | Le MOM : exchange topic `stream321.events`, une queue durable par service abonné | RabbitMQ 3 (AMQP 0-9-1) | | 5672 |
 
-Le **Service Média** est le squelette `services/upload` étendu. Il n'existe
+Le **Service Média** est le déploiement `media` (`services/media`). Il n'existe
 pas de service Upload ni de service Streaming séparés : le service qui stocke
-les fichiers vidéo doit être celui qui les écrit et les lit (R4). Deux
+les fichiers vidéo doit être celui qui les écrit et les lit (R4). Les routes
+publiques restent `/api/v2/upload/videos` et `/api/v2/stream/{id}`. Deux
 services autour des mêmes fichiers demanderaient soit un volume partagé
 (interdit par R4), soit un appel direct (interdit par R2), soit des vidéos
-dans le bus (interdit par R5). Le dossier garde le nom `services/upload`.
+dans le bus (interdit par R5).
 
 Hors périmètre : services Subtitles et Recommendation, HLS, conversion vidéo.
 Ne pas les créer.
@@ -252,7 +253,6 @@ et à confirmer en équipe avant l'étape qui les utilise. Les principales :
 | Source du `channel_id` d'un créateur | claim `channel_id` du JWT, transmis en `X-Channel-Id` | 3, 4 |
 | Contenu de `GET /api/v2/auth/favorites` | `videos` réduit à `id`, `title`, `channel_id` | 11 |
 | Formulaire d'envoi | multipart `file`, `title`, `description`, `tags` ; MP4 seulement | 9 |
-| Nom du dossier du Service Média | garder `services/upload` | 6 |
 
 Tant qu'un point n'est pas confirmé, ne pas implémenter l'étape qu'il bloque.
 Une décision confirmée est reportée ici et dans le guide de migration.
