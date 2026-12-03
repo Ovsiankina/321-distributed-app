@@ -36,6 +36,7 @@ def build_catalog_test_client(
     os.environ["CATALOG_VIDEOS_DIR"] = str(tmp_path / "videos")
     os.environ["CATALOG_SUBTITLES_DIR"] = str(tmp_path / "subtitles")
     os.environ["CATALOG_DATABASE_URL"] = database_url
+    os.environ.pop("CATALOG_DB_PASSWORD", None)
 
     _purge_app_modules()
     main = importlib.import_module("app.main")
