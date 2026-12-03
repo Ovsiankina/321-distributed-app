@@ -320,7 +320,6 @@ ce qui existe sur la branche de travail.
 | Écart | Où | Règle | Étape de migration |
 |-------|----|-------|--------------------|
 | La SPA contourne la Gateway | `frontend/vite.config.ts`, proxy `/api` vers le port 8002 | R1 | 1 |
-| Le Catalog lit les fichiers vidéo et crée les miniatures | `services/catalog/app/media.py` | R4 | 10 |
 
 L'ordre des travaux est le
 [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration) : dix-huit
