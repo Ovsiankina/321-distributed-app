@@ -7,17 +7,8 @@ from ..proxy import forward_v2
 router = APIRouter(prefix="/api/v2", tags=["v2"])
 
 
-def _auth_needs_jwt(path: str) -> bool:
-    head = path.split("/", 1)[0]
-    return head in {"me", "favorites"}
-
-
-@router.api_route(
-    "/auth/{path:path}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
-)
-async def auth_v2(path: str, request: Request):
-    identity = require_jwt(request) if _auth_needs_jwt(path) else None
+async def _forward_auth(path: str, request: Request, *, needs_jwt: bool) -> object:
+    identity = require_jwt(request) if needs_jwt else None
     return await forward_v2(
         request,
         upstream_base=config.auth_upstream_base(),
@@ -26,6 +17,21 @@ async def auth_v2(path: str, request: Request):
         timeout_seconds=config.auth_timeout_seconds(),
         identity=identity,
     )
+
+
+@router.post("/auth/register")
+async def auth_register_v2(request: Request):
+    return await _forward_auth("register", request, needs_jwt=False)
+
+
+@router.post("/auth/login")
+async def auth_login_v2(request: Request):
+    return await _forward_auth("login", request, needs_jwt=False)
+
+
+@router.get("/auth/me")
+async def auth_me_v2(request: Request):
+    return await _forward_auth("me", request, needs_jwt=True)
 
 
 @router.api_route("/catalog/{path:path}", methods=["GET", "HEAD", "OPTIONS"])

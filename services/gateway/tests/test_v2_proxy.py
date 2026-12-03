@@ -104,6 +104,12 @@ def test_v2_unknown_route(client):
     assert response.status_code == 404
 
 
+def test_v2_auth_favorites_not_exposed_before_step_11(client):
+    response = client.get("/api/v2/auth/favorites")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Route inconnue"
+
+
 def test_v1_catalog_is_marked_deprecated(client, monkeypatch):
     class Broken:
         async def __aenter__(self):
