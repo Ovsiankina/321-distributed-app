@@ -64,7 +64,7 @@ _TODO : pour chaque endpoint restant, définir la méthode, le chemin, le schém
 
 La v2 est l'API de l'architecture cible ([`ARCHITECTURE.md`](ARCHITECTURE.md)). Les conventions de la v1 s'appliquent, sauf mention contraire ci-dessous.
 
-**État : contrat stable, pas encore servi.** Chaque route s'implémente à l'étape indiquée du [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration), pas avant et pas dans un autre ordre. Les deux routes marquées « à confirmer » ne s'implémentent qu'après validation en équipe de leur corps.
+**État : contrat stable ; la Gateway sert progressivement `/api/v2` selon le [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration).** Chaque route s'implémente à l'étape indiquée dans le tableau ci-dessous, pas avant et pas dans un autre ordre. Les routes marquées « à confirmer » ne s'implémentent qu'après validation en équipe de leur corps (favoris GET v2 uniquement, à ce jour).
 
 ### Ce qui change par rapport à la v1
 
@@ -91,7 +91,7 @@ La v2 est l'API de l'architecture cible ([`ARCHITECTURE.md`](ARCHITECTURE.md)). 
 | GET | `/api/v2/catalog/videos/{video_id}` | Catalog, `/api/catalog/videos/{video_id}` | non | 200, 404, 502 | 2 |
 | GET | `/api/v2/catalog/videos/{video_id}/thumbnail` | Catalog, `/api/catalog/videos/{video_id}/thumbnail` | non | 200, 404, 502 | 2 |
 | GET, HEAD | `/api/v2/stream/{video_id}` | Média, `/api/stream/{video_id}` | non | 200, 206, 400, 404, 502 | 5, 6 |
-| POST | `/api/v2/upload/videos` | Média, `/api/upload/videos` | oui, compte créateur | 202, 401, 403, 413, 415, 422, 502, 503 | 5, 9, à confirmer |
+| POST | `/api/v2/upload/videos` | Média, `/api/upload/videos` | oui, compte créateur | 202, 401, 403, 413, 415, 422, 502, 503 | 5, 9 |
 
 Hors de ces chemins, sous `/api/v2` : `404 Route inconnue`. `/api/home` et `/api/subtitles/*` n'ont pas d'équivalent v2.
 
@@ -102,7 +102,7 @@ Différences de corps avec la v1 (schémas dans le fichier OpenAPI) :
 | `GET /api/v2/auth/favorites` | `videos` ne contient que `id`, `title`, `channel_id`. Le client charge le reste depuis le catalogue. **À confirmer.** |
 | `POST /api/v2/auth/favorites/{video_id}` | Même corps. Auth valide la vidéo dans sa propre table, sans appeler le Catalog. |
 | `GET /api/v2/catalog/*` | Même corps. `thumbnail_url` commence par `/api/v2`. |
-| `POST /api/v2/upload/videos` | Nouvelle route. Requête `multipart/form-data` : `file` (MP4), `title`, `description`, `tags`. Réponse `{ "video_id": "...", "status": "processing" }`. **À confirmer.** |
+| `POST /api/v2/upload/videos` | Corps et codes selon [`api/gateway.openapi.yaml`](api/gateway.openapi.yaml) et [`MIGRATION_V2.md`](architecture/MIGRATION_V2.md) §6.4 (étape 9). |
 
 ### Fin de la v1
 
