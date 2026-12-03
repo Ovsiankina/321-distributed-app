@@ -4,7 +4,13 @@
 
 ### Added
 
+- Gateway `/api/v2` : le préfixe `/v2` est retiré avant le proxy. Upload et lecture visent le même service (port 8003). Le JWT est vérifié sur la Gateway pour `me`, les favoris et l'upload ; l'identité part en `X-User-Id` / `X-Channel-Id`. Les réponses `/api/*` (v1) portent `Deprecation: true`.
+- Auth : favoris et copie `video_refs` alimentée par `video.published` / `video.removed`. Le JWT d'un créateur porte `channel_id`.
 - RabbitMQ local : `services/rabbitmq` (AMQP 5672 et console 15672 sur localhost, utilisateur `stream`). Auth, Catalog et Média déclarent l'exchange `stream321.events` quand leur `*_AMQP_URL` est défini.
+- Auth réessaie tout seul si le bus n'est pas joignable au démarrage, et déclare la file `auth.video-events`.
+
+- Gateway v2 : la requête et la réponse passent par morceaux. Une vidéo n'est plus chargée en entier dans la mémoire de la Gateway.
+
 - Microservice Auth (Python 3.12, port 8001) : `POST /api/auth/register`, `POST /api/auth/login` et `GET /api/auth/me` (E1-03). JWT signés en EdDSA et valables 1 h, mots de passe hachés en Argon2id, base MariaDB `auth-db`, 8 comptes créateurs seedés avec leur `channel_id`.
 - Contrat Gateway 0.3.0 : `POST /api/auth/login` répond aussi 400 (corps invalide) et 429 (10 échecs en 60 s pour un même email, header `Retry-After`). Les exemples de `expires_in_hours` passent à 1.
 - Microservice Gateway (Python 3.12) : port **8000** (E0-04), `GET /health`, stub `GET /api/home`, proxy `/api/subtitles/*` avec 502 si service cible injoignable (E0-05). Routes `/api/*` non couvertes : 404 `Route inconnue`.
