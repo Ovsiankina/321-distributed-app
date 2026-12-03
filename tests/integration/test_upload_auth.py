@@ -1,8 +1,9 @@
 """
-Upload ↔ Auth : l'upload doit refuser les requêtes non authentifiées.
+Upload (Média) : identité par en-têtes Gateway (R7), pas de JWT direct.
 
-L'API upload n'est pas encore dans docs/api/gateway.openapi.yaml ; ce fichier fixe
-le scénario d'intégration à activer quand le contrat et le service existeront.
+Appel direct au service (port 8003) : `X-User-Id` et `X-Channel-Id` obligatoires
+pour un créateur. Sans broker (`UPLOAD_AMQP_URL`), la publication échoue en 503
+une fois le fichier validé.
 """
 
 from __future__ import annotations
@@ -10,30 +11,28 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from http_env import auth_http, upload_http
+from http_env import upload_http
 
 pytestmark = pytest.mark.integration
 
-# Chemin provisoire : à aligner sur l'OpenAPI gateway quand la section upload sera stable.
 UPLOAD_PATH = "/api/upload/videos"
+SAMPLE_MP4 = ("clip.mp4", b"\x00\x00\x00\x18ftyp", "video/mp4")
 
 
-def test_upload_without_token_is_rejected(upload_http: httpx.Client):
-    response = upload_http.post(UPLOAD_PATH, files={"file": ("clip.mp4", b"fake", "video/mp4")})
+def test_upload_without_identity_returns_401(upload_http: httpx.Client):
+    response = upload_http.post(
+        UPLOAD_PATH,
+        files={"file": SAMPLE_MP4},
+        data={"title": "integration"},
+    )
     assert response.status_code == 401, response.text
 
 
-def test_upload_with_valid_token_is_not_unauthorized(
-    auth_http: httpx.Client,
-    upload_http: httpx.Client,
-):
-    """Smoke : le JWT auth est accepté (201/400/415 acceptables, pas 401)."""
-    from http_env import register_and_login
-
-    token = register_and_login(auth_http)
+def test_upload_without_channel_returns_403(upload_http: httpx.Client):
     response = upload_http.post(
         UPLOAD_PATH,
-        headers={"Authorization": f"Bearer {token}"},
-        files={"file": ("clip.mp4", b"fake", "video/mp4")},
+        headers={"X-User-Id": "1"},
+        files={"file": SAMPLE_MP4},
+        data={"title": "integration"},
     )
-    assert response.status_code != 401, response.text
+    assert response.status_code == 403, response.text

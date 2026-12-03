@@ -42,7 +42,7 @@ microservice n'appelle pas directement un autre microservice. L'état actuel
 | API Gateway, point d'entrée unique | Upload n'est pas routé : `/api/upload/*` tombe dans le 404 de la Gateway. | `services/gateway/app/routers/fallback.py` |
 | API Gateway, rôle réel | La Gateway est un proxy mince : pas de validation du JWT, pas de versioning, corps entièrement chargés en mémoire, header `Range` perdu (seuls `Authorization` et `Content-Type` sont transmis). | `services/gateway/app/proxy.py` |
 | MOM utilisé par au moins deux microservices | Aucun broker, aucun message. Tous les échanges sont des appels HTTP synchrones. | tout le dépôt |
-| Aucun appel direct entre microservices | Upload appelle `GET /health` du Catalog avant chaque upload et répond `503 Catalog indisponible` si le Catalog est arrêté. Couplage temporel : une panne du Catalog bloque l'upload. | `services/upload/app/catalog_client.py` |
+| Aucun appel direct entre microservices | Upload appelle `GET /health` du Catalog avant chaque upload et répond `503 Catalog indisponible` si le Catalog est arrêté. Couplage temporel : une panne du Catalog bloque l'upload. **Corrigé** à l'étape 9 (suppression de `catalog_client`, identité via Gateway). | `services/upload/app/catalog_client.py` (avant étape 9) |
 | Services découvrables et déployables séparément | Un `docker-compose.yml` par service, sans réseau commun. Les services se joignent par des ports publiés sur l'hôte et `host.docker.internal`. | `services/*/docker-compose.yml` |
 | Cohérence de la configuration | La Gateway envoie `/api/stream/*` sur le port `8003`, celui d'Upload, qui ne sert aucune route de lecture. Aucun service ne sert les vidéos. | `services/gateway/app/config.py`, `services/upload/docker-compose.yml` |
 
@@ -1047,6 +1047,21 @@ route dans l'Ingress ; on y accède par
 Chaque étape est une PR vers `dev` qui laisse la v1 fonctionnelle. Les étapes
 d'un même service peuvent être des commits successifs sur la même branche (voir
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)).
+
+### 8.1 Ordre et dépendances
+
+- **Étape 1 (SPA)** est indépendante du lot **2 à 11 côté services** : la
+  Gateway et les microservices peuvent livrer `/api/v2` sur `dev` tant que la v1
+  reste fonctionnelle. L'étape 1 ne bloque pas les étapes 2 à 9.
+- **3** avant **4** et **9** ; **7** (broker) avant **8** et **9**. Les étapes
+  **6** et **9** peuvent être **partielles** sur une branche d'intégration si la
+  PR indique ce qui manque au critère « Terminé quand ».
+- Les changements de spec (`API_GATEWAY.md`, `ARCHITECTURE.md`, ce fichier) pour
+  une étape doivent être **mergés sur `dev` avant** la PR de code qui l'implémente
+  ([`CONTRIBUTING.md`](../../CONTRIBUTING.md), architecture avant code).
+- Une **branche d'intégration backend** peut regrouper les étapes **2 à 9** (hors
+  SPA) dans une seule PR de code, à condition que la description liste chaque
+  numéro d'étape et les écarts aux critères complets.
 
 | # | Étape | Terminé quand | Exigence |
 |---|-------|---------------|----------|

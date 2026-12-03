@@ -1,36 +1,36 @@
 # Microservice Catalog
 
-Métadonnées vidéos, recherche et vignettes pour Stream321. Les routes publiques suivent le contrat gateway (`/api/catalog/*`).
+Métadonnées vidéos, recherche et vignettes pour 321-distributed-app. Les routes publiques suivent le contrat gateway (`/api/catalog/*`).
 
-Le catalogue est persisté dans **MariaDB 11** (conteneur `catalog-db`). Les vignettes JPEG restent sur disque (`{CATALOG_DATA_DIR}/thumbs/`).
+Le catalogue est persisté dans **MariaDB 11** (conteneur `catalog-db`). Les vignettes JPEG sont dans la base (`thumbnail_jpeg`). Le catalog ne lit aucun fichier vidéo.
 
 ## Prérequis
 
 - Python 3.12
 - MariaDB 11 (local ou via Docker)
-- `ffmpeg` (génération des vignettes si des MP4 sont montés)
 
 ## Développement local
 
-Démarrer MariaDB :
+L'API **uvicorn sur l'hôte** doit joindre MariaDB via un port publié. Le `docker-compose.yml` seul démarre `catalog-db` **sans** mapper `3306` sur la machine : `localhost:3306` refuse la connexion.
+
+Exposer MariaDB en local (port debug **3310**, voir `docker-compose.integration.yml` et `tests/integration/README.md`) :
 
 ```bash
 cd services/catalog
-docker compose up -d catalog-db
+docker compose -f docker-compose.yml -f docker-compose.integration.yml up -d catalog-db
 ```
 
-Puis l'API :
+Puis l'API (depuis `services/catalog`) :
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-export CATALOG_DATA_DIR=/tmp/catalog-data
-export CATALOG_VIDEOS_DIR=../../datasets/videos
-export CATALOG_SUBTITLES_DIR=../../datasets/subtitles
-export CATALOG_DATABASE_URL=mariadb+pymysql://catalog:catalog@localhost:3306/catalog
+export CATALOG_DATABASE_URL=mariadb+pymysql://catalog:catalog@127.0.0.1:3310/catalog
 uvicorn app.main:app --reload --port 8002
 ```
+
+Alternative sans uvicorn local : [Docker (catalog + MariaDB)](#docker-catalog--mariadb) (`docker compose up --build`). L'API dans le conteneur utilise le réseau Docker (`catalog-db:3306`).
 
 Tests (SQLite temporaire **uniquement** dans pytest) :
 
@@ -38,7 +38,7 @@ Tests (SQLite temporaire **uniquement** dans pytest) :
 pytest
 ```
 
-Les réponses JSON des routes catalog sont validées contre le contrat gateway (`docs/api/gateway.openapi.yaml`) via `jsonschema` et `prance` (voir `tests/gateway_openapi.py`).
+Les réponses JSON des routes catalog sont validées contre le contrat gateway (`docs/api/gateway.openapi.yaml`) via `jsonschema` et `prance` (voir [`tests/contract/gateway_openapi.py`](../../tests/contract/gateway_openapi.py), partagé avec Auth).
 
 ### Fixtures de test et recherche `internet`
 
@@ -83,11 +83,10 @@ La recherche `internet` doit renvoyer au moins `UXielWVovBo` (match dans la desc
 
 | Variable | Défaut | Rôle |
 |----------|--------|------|
-| `CATALOG_DATABASE_URL` | `mariadb+pymysql://catalog:catalog@localhost:3306/catalog` | Métadonnées catalogue (MariaDB) |
-| `CATALOG_DATA_DIR` | `/data/catalog` | Volume `thumbs/` (fichiers) |
+| `CATALOG_DATABASE_URL` | `mariadb+pymysql://catalog:catalog@localhost:3306/catalog` (défaut code ; **uvicorn local** : `@127.0.0.1:3310` après compose integration) | Métadonnées catalogue (MariaDB). En Docker le mot de passe n'est pas dans l'URL. |
+| `CATALOG_DB_PASSWORD` | vide | Mot de passe MariaDB, ajouté à l'URL au démarrage. |
+| `CATALOG_AMQP_URL` | vide | Bus RabbitMQ. Vide : le catalog démarre sans publier ni consommer. |
 | `CATALOG_FIXTURES_DIR` | `fixtures/` (dans l'image) | `catalog.json`, `featured.json` |
-| `CATALOG_VIDEOS_DIR` | `/data/videos` | `{video_id}.mp4` pour qualités et vignettes |
-| `CATALOG_SUBTITLES_DIR` | `/data/subtitles` | `{lang}/{video_id}_{lang}.srt` |
 
 ## Documentation
 

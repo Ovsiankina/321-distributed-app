@@ -60,6 +60,11 @@ nouveau code. Le code existant qui les enfreint est listé en
 | R8 | **Pas de code partagé entre services.** Chaque service garde sa propre copie des petits modules communs (`messaging.py`), sa propre image et ses propres dépendances : il reste déployable seul. | cours 01, indépendance des services (p.10) |
 | R9 | **Tout outil, dépendance ou runtime s'installe et tourne dans un conteneur Docker basé sur Ubuntu**, sans réglage propre à une machine. | [`CONTRIBUTING.md`](../CONTRIBUTING.md), règle 1 |
 
+**Conteneurs Python (R9).** Les microservices applicatifs utilisent l'image
+officielle `python:3.12-slim-bookworm` (Debian). Cela reste conforme à C1 : les
+dépendances (`pip`, `apt`) s'installent et la suite de tests passe dans
+`ubuntu:24.04`, comme documenté pour Auth dans [`AUTH_SERVICE.md`](AUTH_SERVICE.md).
+
 Ne pas ajouter : un service orchestrateur de saga, un appel HTTP entre
 services « temporaire », un volume commun à deux services, une bibliothèque
 Python partagée entre services, un nouveau microservice, un cache commun à
@@ -361,9 +366,9 @@ et à confirmer en équipe avant l'étape qui les utilise. Les principales :
 
 | Point | Proposition | Bloque l'étape |
 |-------|-------------|----------------|
-| Source du `channel_id` d'un créateur | claim `channel_id` du JWT, transmis en `X-Channel-Id` | 3, 4 |
+| Source du `channel_id` d'un créateur | claim `channel_id` du JWT, transmis en `X-Channel-Id` (confirmé, étape 3) | 3, 4 |
 | Contenu de `GET /api/v2/auth/favorites` | `videos` réduit à `id`, `title`, `channel_id` | 11 |
-| Formulaire d'envoi | multipart `file`, `title`, `description`, `tags` ; MP4 seulement | 9 |
+| Formulaire d'envoi | multipart `file`, `title`, `description`, `tags` ; MP4 seulement (confirmé, `API_GATEWAY.md` + OpenAPI) | 9 |
 | Nom du dossier du Service Média | garder `services/upload` | 6 |
 | Durée de vie d'une réponse en cache | TTL de 30 secondes, réglable par variable d'environnement | 15 |
 | Format et taille de la queue des journaux | JSON (`timestamp`, `service`, `level`, `message`, `request_id`), 100 000 messages au plus | 16 |

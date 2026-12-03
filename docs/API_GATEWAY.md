@@ -1,6 +1,6 @@
 # API Gateway
 
-> **Statut : partiel (E0-05, E1-05, v2).** Les sections remplies ci-dessous sont stables.
+> **Statut : partiel (E0-05, E1-05, E0-09, v2).** Les sections remplies ci-dessous sont stables.
 > Tout ce qui reste en _TODO_ n'est pas défini.
 >
 > **Deux versions.** La v1 (`/api/*`) est le contrat en service ; elle ne change
@@ -25,7 +25,7 @@
 - `Authorization: Bearer <JWT>` est requis sur `GET /api/auth/me` et sur `GET|POST|DELETE /api/auth/favorites/*`. Il est émis par `POST /api/auth/register` et `POST /api/auth/login`. Catalogue, recherche et streaming n'exigent pas de JWT.
 - Le client n'appelle aucun microservice directement.
 
-_TODO : URL de base (le port d'écoute est fixé par E0-04)._
+**Port d'écoute (E0-04) :** `8000` en local et en Docker (`GATEWAY_PORT`). Origine client : `http://127.0.0.1:8000/`. Implémentation : `services/gateway/`.
 
 ### Versions
 
@@ -43,7 +43,7 @@ Méthode, chemin et codes seulement. Les schémas et les exemples sont dans le f
 | GET | `/health` | Réponse Gateway | 200 |
 | GET | `/api/home` | Réponse Gateway, stub (`sections` vide) | 200, 502 |
 | POST | `/api/auth/register` | Crée un compte, retourne un JWT | 201, 400, 409, 502 |
-| POST | `/api/auth/login` | Retourne un JWT | 200, 401, 502 |
+| POST | `/api/auth/login` | Retourne un JWT | 200, 400, 401, 429, 502 |
 | GET | `/api/auth/me` | Profil, JWT requis | 200, 401, 502 |
 | GET | `/api/auth/favorites` | Liste des favoris, JWT requis | 200, 401, 502 |
 | POST | `/api/auth/favorites/{video_id}` | Ajoute un favori, JWT requis | 201, 401, 404, 502 |
@@ -64,7 +64,7 @@ _TODO : pour chaque endpoint restant, définir la méthode, le chemin, le schém
 
 La v2 est l'API de l'architecture cible ([`ARCHITECTURE.md`](ARCHITECTURE.md)). Les conventions de la v1 s'appliquent, sauf mention contraire ci-dessous.
 
-**État : contrat stable, pas encore servi.** Chaque route s'implémente à l'étape indiquée du [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration), pas avant et pas dans un autre ordre. Les deux routes marquées « à confirmer » ne s'implémentent qu'après validation en équipe de leur corps.
+**État : contrat stable ; la Gateway sert progressivement `/api/v2` selon le [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration).** Chaque route s'implémente à l'étape indiquée dans le tableau ci-dessous, pas avant et pas dans un autre ordre. Les routes marquées « à confirmer » ne s'implémentent qu'après validation en équipe de leur corps (favoris GET v2 uniquement, à ce jour).
 
 ### Ce qui change par rapport à la v1
 
@@ -91,7 +91,7 @@ La v2 est l'API de l'architecture cible ([`ARCHITECTURE.md`](ARCHITECTURE.md)). 
 | GET | `/api/v2/catalog/videos/{video_id}` | Catalog, `/api/catalog/videos/{video_id}` | non | 200, 404, 502 | 2 |
 | GET | `/api/v2/catalog/videos/{video_id}/thumbnail` | Catalog, `/api/catalog/videos/{video_id}/thumbnail` | non | 200, 404, 502 | 2 |
 | GET, HEAD | `/api/v2/stream/{video_id}` | Média, `/api/stream/{video_id}` | non | 200, 206, 400, 404, 502 | 5, 6 |
-| POST | `/api/v2/upload/videos` | Média, `/api/upload/videos` | oui, compte créateur | 202, 401, 403, 413, 415, 422, 502, 503 | 5, 9, à confirmer |
+| POST | `/api/v2/upload/videos` | Média, `/api/upload/videos` | oui, compte créateur | 202, 401, 403, 413, 415, 422, 502, 503 | 5, 9 |
 
 Hors de ces chemins, sous `/api/v2` : `404 Route inconnue`. `/api/home` et `/api/subtitles/*` n'ont pas d'équivalent v2.
 
@@ -102,7 +102,7 @@ Différences de corps avec la v1 (schémas dans le fichier OpenAPI) :
 | `GET /api/v2/auth/favorites` | `videos` ne contient que `id`, `title`, `channel_id`. Le client charge le reste depuis le catalogue. **À confirmer.** |
 | `POST /api/v2/auth/favorites/{video_id}` | Même corps. Auth valide la vidéo dans sa propre table, sans appeler le Catalog. |
 | `GET /api/v2/catalog/*` | Même corps. `thumbnail_url` commence par `/api/v2`. |
-| `POST /api/v2/upload/videos` | Nouvelle route. Requête `multipart/form-data` : `file` (MP4), `title`, `description`, `tags`. Réponse `{ "video_id": "...", "status": "processing" }`. **À confirmer.** |
+| `POST /api/v2/upload/videos` | Corps et codes selon [`api/gateway.openapi.yaml`](api/gateway.openapi.yaml) et [`MIGRATION_V2.md`](architecture/MIGRATION_V2.md) §6.4 (étape 9). |
 
 ### Fin de la v1
 
@@ -115,13 +115,16 @@ Différences de corps avec la v1 (schémas dans le fichier OpenAPI) :
 
 | Code | `detail` | Cas |
 |------|----------|-----|
-| 400 | `Email invalide` | Corps d'inscription invalide |
+| 400 | `Email invalide` | Champ `email` invalide ou absent (inscription, login) |
+| 400 | `Mot de passe invalide` | Champ `password` invalide ou absent (inscription, login) |
+| 400 | `Requête invalide` | JSON illisible ou champ inconnu (inscription, login) |
 | 400 | `Qualité inconnue (360p ou 720p)` | Query `quality` du streaming |
 | 401 | `Authentification requise` | JWT absent ou invalide sur `/me` et les favoris |
 | 401 | `Identifiants incorrects` | Login |
 | 404 | `Route inconnue` | Préfixe non géré par la Gateway |
 | 404 | `Vidéo introuvable` | Vidéo, vignette ou fichier MP4 inconnu |
 | 409 | `Cet email est déjà utilisé` | Inscription |
+| 429 | `Trop de tentatives, réessayez plus tard` | Login : 10 échecs en 60 s pour un même email, header `Retry-After` |
 | 502 | `Service indisponible` | Microservice injoignable |
 
 Erreurs propres à la v2 :
