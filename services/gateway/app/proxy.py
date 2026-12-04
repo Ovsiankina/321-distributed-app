@@ -16,12 +16,14 @@ _HOP_BY_HOP = frozenset({"transfer-encoding", "connection", "keep-alive"})
 def _upstream_url(
     upstream_base: str, path_prefix: str, path_suffix: str, query: str
 ) -> str:
-    target = f"{upstream_base.rstrip('/')}{path_prefix}{path_suffix}"
+    prefix = f"{upstream_base.rstrip('/')}{path_prefix}"
+    target = f"{prefix}{path_suffix}"
     # Le chemin reçu est déjà décodé (`%2E` devient `.`, `%2F` devient `/`) et
     # httpx résout les segments `..` : sans ce contrôle,
     # `/api/catalog/..%2F..%2Fmetrics` atteindrait le `/metrics` du service.
-    # Une route proxifiée ne sort jamais de son préfixe.
-    if not httpx.URL(target).path.startswith(path_prefix):
+    # Une route proxifiée ne sort jamais de son préfixe, placé après le chemin
+    # éventuel de l'URL du service (`http://edge/catalog` + `/api/catalog/`).
+    if not httpx.URL(target).path.startswith(httpx.URL(prefix).path):
         raise HTTPException(status_code=404, detail="Route inconnue")
     return f"{target}?{query}" if query else target
 
