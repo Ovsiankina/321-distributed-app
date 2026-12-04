@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- Gateway : un chemin proxifié qui sort de son préfixe, par exemple `/api/catalog/..%2F..%2Fmetrics`, répond 404. Il atteignait une autre route du service, dont `/metrics`.
 - Média (`services/upload`) : upload conforme étape 9 (§6.4) : pas d'appel HTTP au Catalog (R2) ; `POST /api/upload/videos` → 202 après publication `video.uploaded` sur le broker, 503 si AMQP indisponible ; identité par `X-User-Id` / `X-Channel-Id` (R7) ; lecture `GET /api/stream/{id}` ; consumer `video.rejected` ; commande `python -m app.announce`.
 - Auth : claim JWT `channel_id` pour les comptes créateurs (migration étape 3).
 - Gateway v2 : routes auth limitées à register, login, me (favoris = étape 11).

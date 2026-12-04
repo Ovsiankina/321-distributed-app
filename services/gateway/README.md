@@ -73,7 +73,7 @@ docker compose up --build
 
 `GET /metrics` répond au format texte de Prometheus (`prometheus-client`) : `http_requests_total` et `http_request_duration_seconds`, par `route` (gabarit de la route, par exemple `/api/v2/catalog/{path:path}`), `method` et `status`. La route est hors du préfixe `/api` : Traefik n'envoie que `/api` à la Gateway, seul Prometheus l'appelle, depuis le cluster. `/health` et `/metrics` n'apparaissent pas dans le journal d'accès.
 
-La Gateway ne route jamais le `/metrics` d'un service : `/api/metrics` et `/api/v2/metrics` répondent 404.
+La Gateway ne route jamais le `/metrics` d'un service : `/api/metrics` et `/api/v2/metrics` répondent 404, et un chemin proxifié qui sort de son préfixe (`/api/catalog/..%2F..%2Fmetrics`) aussi.
 
 ```bash
 curl -s http://127.0.0.1:8000/metrics | grep '^http_requests_total'

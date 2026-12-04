@@ -1,5 +1,6 @@
 import logging
 
+import httpx
 from prometheus_client.parser import text_string_to_metric_families
 
 
@@ -63,6 +64,55 @@ def test_gateway_has_no_public_metrics_route(client):
         response = client.get(path)
         assert response.status_code == 404
         assert response.json() == {"detail": "Route inconnue"}
+
+
+class _Recorder:
+    """Remplace les clients httpx de la Gateway et note chaque appel sortant."""
+
+    def __init__(self, calls):
+        self.calls = calls
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return None
+
+    async def request(self, method, url, **_kwargs):
+        self.calls.append(url)
+        return httpx.Response(200)
+
+    def build_request(self, method, url, **_kwargs):
+        self.calls.append(url)
+        return httpx.Request(method, url)
+
+    async def send(self, _request, stream=False):
+        return httpx.Response(200, stream=httpx.ByteStream(b""))
+
+
+def test_dot_segments_never_reach_a_service_metrics(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_kwargs: _Recorder(calls))
+    client.app.state.http_client = _Recorder(calls)
+
+    for path in (
+        "/api/catalog/%2E%2E/%2E%2E/metrics",
+        "/api/auth/..%2F..%2Fmetrics",
+        "/api/v2/catalog/%2E%2E/%2E%2E/metrics",
+        "/api/v2/stream/%2E%2E",
+    ):
+        response = client.get(path)
+        assert response.status_code == 404, path
+        assert response.json() == {"detail": "Route inconnue"}
+    assert calls == []
+
+
+def test_a_proxied_path_still_reaches_its_service(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_kwargs: _Recorder(calls))
+
+    assert client.get("/api/catalog/videos?q=a").status_code == 200
+    assert calls == ["http://catalog.test/api/catalog/videos?q=a"]
 
 
 def _access_log_record(path: str) -> logging.LogRecord:
