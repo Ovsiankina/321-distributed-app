@@ -1,0 +1,29 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: stream321
+  labels:
+    app.kubernetes.io/part-of: stream321
+spec:
+  ingressClassName: traefik
+  # Traefik termine TLS avec le certificat autosigne du Secret, qui n'est pas
+  # versionne. Sans `hosts`, le certificat sert toutes les requetes HTTPS.
+  tls:
+    - secretName: stream321-tls
+  rules:
+    - http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: spa
+                port:
+                  number: 80

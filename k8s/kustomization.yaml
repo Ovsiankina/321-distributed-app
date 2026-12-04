@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: stream321
+resources:
+  - namespace.yaml
+  - config/configmap.yaml
+  - storage/media-videos-pvc.yaml
+  - data/auth-db.yaml
+  - data/catalog-db.yaml
+  - data/rabbitmq.yaml
+  - apps/spa.yaml
+  - apps/gateway.yaml
+  - apps/auth.yaml
+  - apps/catalog.yaml
+  - apps/media.yaml
+  - ingress/traefik.yaml
+  - ingress/ingress.yaml
