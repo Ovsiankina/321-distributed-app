@@ -8,6 +8,7 @@
 
 ### Added
 
+- Kubernetes : `k8s/observability/`, namespace `observability` et Prometheus (StatefulSet, découverte des pods annotés de `stream321`, droits de lecture des pods par Role et RoleBinding).
 - Gateway : routeur `/api/v2` (auth, catalog, stream, upload), `forward_v2` en flux, JWT EdDSA sur routes protégées, injection `X-User-Id` / `X-Channel-Id`, en-tête `Deprecation` sur v1.
 - Catalog : consumer `video.uploaded` (queue `catalog.video-uploaded`), miniatures en base (`thumbnail_jpeg`), publications `video.published` / `video.rejected`, retrait ffmpeg et volumes vidéo.
 
