@@ -55,8 +55,9 @@ subjects:
     name: traefik
     namespace: stream321
 ---
-# Seul Service joignable de l'extérieur. L'entrée publique n'expose que `web` :
+# Seul Service joignable de l'extérieur. Il n'expose que `web` et `websecure` :
 # l'entrée `metrics`, qui porte /metrics et /ping, reste interne au cluster.
+# Grafana n'est jamais exposé ici : il s'atteint par port-forward.
 apiVersion: v1
 kind: Service
 metadata:
@@ -72,6 +73,9 @@ spec:
     - name: web
       port: 80
       targetPort: web
+    - name: websecure
+      port: 443
+      targetPort: websecure
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -106,6 +110,9 @@ spec:
             # `buffering` n'est pas activé. Le délai de lecture par défaut est
             # de 60 s et coupait un envoi de 2 Go ; relevé à 1 h.
             - --entryPoints.web.transport.respondingTimeouts.readTimeout=3600s
+            - --entryPoints.websecure.address=:443
+            - --entryPoints.websecure.http.tls=true
+            - --entryPoints.websecure.transport.respondingTimeouts.readTimeout=3600s
             - --entryPoints.metrics.address=:9100
             - --metrics.prometheus=true
             - --metrics.prometheus.entryPoint=metrics
@@ -114,6 +121,8 @@ spec:
           ports:
             - name: web
               containerPort: 80
+            - name: websecure
+              containerPort: 443
             - name: metrics
               containerPort: 9100
           readinessProbe:

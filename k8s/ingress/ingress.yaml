@@ -6,6 +6,10 @@ metadata:
     app.kubernetes.io/part-of: stream321
 spec:
   ingressClassName: traefik
+  # Traefik termine TLS avec le certificat autosigne du Secret, qui n'est pas
+  # versionne. Sans `hosts`, le certificat sert toutes les requetes HTTPS.
+  tls:
+    - secretName: stream321-tls
   rules:
     - http:
         paths:

@@ -30,6 +30,21 @@ kubectl apply -k k8s/
 
 Le mot de passe AMQP ne doit pas contenir `@`, `:`, `/` ni `#` : il est placé dans l'URL `amqp://`.
 
+### Certificat TLS
+
+Le Secret `stream321-tls` n'est pas versionné. `k8s/tls/` est ignoré par git.
+
+```bash
+mkdir -p k8s/tls
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+  -keyout k8s/tls/tls.key -out k8s/tls/tls.crt \
+  -subj "/CN=stream321.local" -addext "subjectAltName=DNS:stream321.local,IP:127.0.0.1"
+kubectl -n stream321 create secret tls stream321-tls \
+  --cert=k8s/tls/tls.crt --key=k8s/tls/tls.key
+```
+
+Le namespace doit exister avant cette commande : `kubectl apply -f k8s/namespace.yaml`.
+
 ## Entrée du cluster : Traefik
 
 `ingress/traefik.yaml` : IngressClass `traefik`, ServiceAccount avec droits de
@@ -44,11 +59,13 @@ lecture des Ingress, Deployment à 2 réplicas, Service `LoadBalancer`.
 - Les métriques Prometheus sont servies par l'entrée `metrics` (port 9100), qui
   n'est pas publiée par le Service `LoadBalancer` : `/metrics` et `/ping` ne
   sont joignables que depuis le cluster.
-- **TLS n'est pas terminé par Traefik dans ces manifestes.** L'issue
-  [#50](https://github.com/Ovsiankina/321-distributed-app/issues/50) marque le
-  certificat autosigné et le Secret `stream321-tls` « à confirmer en équipe » :
-  rien n'est implémenté avant cette décision. Il reste à ajouter une entrée
-  `websecure`, le Secret, et le droit de lecture des `secrets` au ClusterRole.
+- Traefik termine TLS sur l'entrée `websecure` (443), avec le certificat du
+  Secret `stream321-tls`. Le certificat est autosigné : le navigateur avertit,
+  et l'équipe reste libre de remplacer le Secret par un certificat signé sans
+  toucher aux manifestes. Le port 80 reste ouvert ; aucune redirection
+  automatique vers HTTPS n'est déclarée, l'issue #50 n'en demande pas.
+- Grafana n'est pas exposé par Traefik : l'Ingress n'a que les deux routes
+  ci-dessus, et la pile d'observabilité s'atteint par `kubectl port-forward`.
 
 ## Volume vidéo
 
@@ -68,19 +85,24 @@ contrôleur de LoadBalancer, donc Traefik passe à un réplica qui écoute le po
 kind create cluster --config k8s/kind-config.yaml
 # kind installe déjà la classe de stockage standard (local-path).
 kind load docker-image stream321/spa:dev stream321/gateway:dev stream321/auth:dev stream321/catalog:dev stream321/media:dev
+kubectl apply -f k8s/namespace.yaml
 kubectl apply -f k8s/secret.yaml
+kubectl -n stream321 create secret tls stream321-tls --cert=k8s/tls/tls.crt --key=k8s/tls/tls.key
 kubectl apply -k deploy/kind
 kubectl -n stream321 rollout status deploy/traefik
 ```
 
-L'application répond alors sur `http://127.0.0.1` (port 80). Le port 443 n'est
-pas publié : aucune entrée TLS n'est déclarée.
+L'application répond alors sur `http://127.0.0.1` (port 80) et sur
+`https://127.0.0.1:8443`. Le 443 de la machine étant souvent déjà pris,
+`kind-config.yaml` publie le 443 du nœud sur le 8443 de l'hôte. Le certificat
+est autosigné : `curl` a besoin de `-k`.
 
 Vérifications de l'étape 13 :
 
 ```bash
 curl -i http://127.0.0.1/api/catalog/videos          # passe par Traefik puis la Gateway
 curl -i http://127.0.0.1/                            # la SPA
+curl -ik https://127.0.0.1:8443/api/catalog/videos   # TLS terminé par Traefik
 kubectl -n stream321 get svc                         # un seul LoadBalancer, le reste en ClusterIP
 kubectl -n stream321 delete pod -l app.kubernetes.io/name=catalog --wait=false
 curl -i http://127.0.0.1/api/catalog/videos          # le service répond toujours
