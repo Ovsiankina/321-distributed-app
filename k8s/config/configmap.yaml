@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stream321-config
+  labels:
+    app.kubernetes.io/part-of: stream321
+data:
+  GATEWAY_PORT: "8000"
+  GATEWAY_AUTH_URL: http://auth:8001
+  GATEWAY_CATALOG_URL: http://catalog:8002
+  GATEWAY_UPLOAD_URL: http://media:8003
+  GATEWAY_STREAMING_URL: http://media:8003
+  GATEWAY_JWT_ISSUER: stream321-auth
+  GATEWAY_JWT_AUDIENCE: stream321-api
