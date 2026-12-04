@@ -1,0 +1,9 @@
+# kubectl apply -k k8s/observability/
+#
+# Pas de champ `namespace` : il déplacerait aussi le Role et le RoleBinding de
+# Prometheus, qui doivent rester dans stream321. Chaque objet porte le sien.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - prometheus.yaml

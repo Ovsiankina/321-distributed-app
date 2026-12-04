@@ -8,6 +8,8 @@
 
 ### Added
 
+- Métriques Prometheus (étape 17, #48) : `GET /metrics` (`prometheus-client`) dans la Gateway, Auth, Catalog et Média, hors du préfixe `/api`. `http_requests_total` et `http_request_duration_seconds` par `route`, `method` et `status` ; pour les Subscribers (Catalog, Média), `messages_processed_total` et `messages_rejected_total` par `queue`. `/health` et `/metrics` ne sont plus dans le journal d'accès.
+- Kubernetes : `k8s/observability/`, namespace `observability` et Prometheus (StatefulSet, découverte des pods annotés de `stream321`, droits de lecture des pods par Role et RoleBinding).
 - Gateway : routeur `/api/v2` (auth, catalog, stream, upload), `forward_v2` en flux, JWT EdDSA sur routes protégées, injection `X-User-Id` / `X-Channel-Id`, en-tête `Deprecation` sur v1.
 - Catalog : consumer `video.uploaded` (queue `catalog.video-uploaded`), miniatures en base (`thumbnail_jpeg`), publications `video.published` / `video.rejected`, retrait ffmpeg et volumes vidéo.
 
@@ -20,6 +22,7 @@
 
 ### Fixed
 
+- Gateway : un chemin proxifié qui sort de son préfixe, par exemple `/api/catalog/..%2F..%2Fmetrics`, répond 404. Il atteignait une autre route du service, dont `/metrics`.
 - Média (`services/upload`) : upload conforme étape 9 (§6.4) : pas d'appel HTTP au Catalog (R2) ; `POST /api/upload/videos` → 202 après publication `video.uploaded` sur le broker, 503 si AMQP indisponible ; identité par `X-User-Id` / `X-Channel-Id` (R7) ; lecture `GET /api/stream/{id}` ; consumer `video.rejected` ; commande `python -m app.announce`.
 - Auth : claim JWT `channel_id` pour les comptes créateurs (migration étape 3).
 - Gateway v2 : routes auth limitées à register, login, me (favoris = étape 11).

@@ -79,6 +79,18 @@ curl -s "http://127.0.0.1:8002/api/catalog/search?q=internet" | jq '.items[].id'
 
 La recherche `internet` doit renvoyer au moins `UXielWVovBo` (match dans la description ; voir [Fixtures de test et recherche `internet`](#fixtures-de-test-et-recherche-internet)).
 
+## Métriques
+
+`GET /metrics` répond au format texte de Prometheus (`prometheus-client`) : `http_requests_total` et `http_request_duration_seconds`, par `route` (gabarit de la route, par exemple `/api/catalog/videos/{video_id}`), `method` et `status`. La route est hors du préfixe `/api` : la Gateway ne la route jamais, seul Prometheus l'appelle, depuis le cluster. `/health` et `/metrics` n'apparaissent pas dans le journal d'accès.
+
+Subscriber de `catalog.video-uploaded` : `messages_processed_total` compte les messages acquittés (un `video.rejected` publié compris), `messages_rejected_total` les messages illisibles, rejetés sans remise en queue. Étiquette `queue`.
+
+```bash
+curl -s http://127.0.0.1:8002/metrics | grep -E '^(http_requests|messages_)'
+```
+
+Collecte dans Kubernetes : [`k8s/observability/README.md`](../../k8s/observability/README.md).
+
 ## Variables d'environnement
 
 | Variable | Défaut | Rôle |
