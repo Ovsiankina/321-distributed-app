@@ -83,9 +83,7 @@ async def forward_v2(
     target = _upstream_url(upstream_base, path_prefix, path_suffix, request.url.query)
 
     headers = {
-        name: request.headers[name]
-        for name in _V2_HEADERS
-        if name in request.headers
+        name: request.headers[name] for name in _V2_HEADERS if name in request.headers
     }
     headers["x-forwarded-prefix"] = forwarded_prefix
     if identity is not None:
