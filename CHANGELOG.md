@@ -8,6 +8,7 @@
 
 ### Added
 
+- Métriques Prometheus (étape 17, #48) : `GET /metrics` (`prometheus-client`) dans la Gateway, Auth, Catalog et Média, hors du préfixe `/api`. `http_requests_total` et `http_request_duration_seconds` par `route`, `method` et `status` ; pour les Subscribers (Catalog, Média), `messages_processed_total` et `messages_rejected_total` par `queue`. `/health` et `/metrics` ne sont plus dans le journal d'accès.
 - Kubernetes : `k8s/observability/`, namespace `observability` et Prometheus (StatefulSet, découverte des pods annotés de `stream321`, droits de lecture des pods par Role et RoleBinding).
 - Gateway : routeur `/api/v2` (auth, catalog, stream, upload), `forward_v2` en flux, JWT EdDSA sur routes protégées, injection `X-User-Id` / `X-Channel-Id`, en-tête `Deprecation` sur v1.
 - Catalog : consumer `video.uploaded` (queue `catalog.video-uploaded`), miniatures en base (`thumbnail_jpeg`), publications `video.published` / `video.rejected`, retrait ffmpeg et volumes vidéo.

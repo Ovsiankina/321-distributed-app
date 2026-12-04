@@ -9,6 +9,7 @@ Contrat : [`docs/API_GATEWAY.md`](../../docs/API_GATEWAY.md), [`docs/api/gateway
 | Route | Comportement |
 |-------|----------------|
 | `GET /health` | `{"status":"ok","service":"gateway"}` |
+| `GET /metrics` | Métriques Prometheus de la Gateway (voir [Métriques](#métriques)) |
 | `GET /api/home` | Stub `{"sections":[]}` |
 | `GET /api/catalog/*` | Proxy transparent vers `GATEWAY_CATALOG_URL` (E1-05 catalog) |
 | `* /api/auth/*` | Proxy transparent vers `GATEWAY_AUTH_URL` (E1-05 auth) |
@@ -67,6 +68,18 @@ Le script résout les IP Docker, prend une `video_id` du catalog POC, attend **4
 ```bash
 docker compose up --build
 ```
+
+## Métriques
+
+`GET /metrics` répond au format texte de Prometheus (`prometheus-client`) : `http_requests_total` et `http_request_duration_seconds`, par `route` (gabarit de la route, par exemple `/api/v2/catalog/{path:path}`), `method` et `status`. La route est hors du préfixe `/api` : Traefik n'envoie que `/api` à la Gateway, seul Prometheus l'appelle, depuis le cluster. `/health` et `/metrics` n'apparaissent pas dans le journal d'accès.
+
+La Gateway ne route jamais le `/metrics` d'un service : `/api/metrics` et `/api/v2/metrics` répondent 404.
+
+```bash
+curl -s http://127.0.0.1:8000/metrics | grep '^http_requests_total'
+```
+
+Collecte dans Kubernetes : [`k8s/observability/README.md`](../../k8s/observability/README.md).
 
 ## Variables d'environnement
 

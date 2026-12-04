@@ -14,6 +14,7 @@ Pas encore implémentés : les favoris (`/api/auth/favorites*`), prévus dans un
 | POST | `/api/auth/login` | 200, 400, 401, 429 |
 | GET | `/api/auth/me` | 200, 401 |
 | GET | `/health` | 200, 503 si MariaDB est injoignable |
+| GET | `/metrics` | 200, métriques Prometheus (voir [Métriques](#métriques)) |
 
 Schémas et messages d'erreur : [`docs/api/gateway.openapi.yaml`](../../docs/api/gateway.openapi.yaml) et [`docs/API_GATEWAY.md`](../../docs/API_GATEWAY.md).
 
@@ -89,6 +90,16 @@ curl -s -X POST http://127.0.0.1:8001/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email": "micode@stream321.local", "password": "demo1234"}'
 ```
+
+## Métriques
+
+`GET /metrics` répond au format texte de Prometheus (`prometheus-client`) : `http_requests_total` et `http_request_duration_seconds`, par `route` (gabarit de la route, par exemple `/api/auth/me`), `method` et `status`. La route est hors du préfixe `/api` : la Gateway ne la route jamais, seul Prometheus l'appelle, depuis le cluster. `/health` et `/metrics` n'apparaissent pas dans le journal d'accès.
+
+```bash
+curl -s http://127.0.0.1:8001/metrics | grep '^http_requests_total'
+```
+
+Collecte dans Kubernetes : [`k8s/observability/README.md`](../../k8s/observability/README.md).
 
 ## Variables d'environnement
 

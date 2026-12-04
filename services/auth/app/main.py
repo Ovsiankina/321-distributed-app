@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -6,6 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from . import metrics
 from .db import SessionLocal, init_db, ping_database
 from .routers import auth
 from .seed import seed_users
@@ -23,6 +25,9 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Stream321 Auth", version="0.1.0", lifespan=lifespan)
+app.add_middleware(metrics.MetricsMiddleware)
+logging.getLogger("uvicorn.access").addFilter(metrics.QuietPathsFilter())
+app.include_router(metrics.router)
 app.include_router(auth.router)
 
 

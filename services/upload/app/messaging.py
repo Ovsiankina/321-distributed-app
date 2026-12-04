@@ -4,8 +4,14 @@ import json
 import uuid
 from datetime import datetime, timezone
 
+from . import metrics
 from .compensate import delete_video_file
 from .config import amqp_url, data_dir
+
+QUEUE = "media.video-rejected"
+# Créées à l'import : les deux séries valent 0 avant le premier message.
+PROCESSED = metrics.MESSAGES_PROCESSED.labels(queue=QUEUE)
+REJECTED = metrics.MESSAGES_REJECTED.labels(queue=QUEUE)
 
 
 class BrokerError(RuntimeError):
@@ -51,6 +57,22 @@ def handle_rejected_payload(payload: dict) -> None:
         delete_video_file(data_dir(), video_id)
 
 
+async def handle_rejected_message(message) -> None:
+    """Traite un message de la queue : ack, reject ou nack selon MIGRATION_V2 5.3."""
+    try:
+        payload = json.loads(message.body)
+    except json.JSONDecodeError:
+        await message.reject(requeue=False)
+        REJECTED.inc()
+        return
+    try:
+        handle_rejected_payload(payload)
+        await message.ack()
+        PROCESSED.inc()
+    except Exception:
+        await message.nack(requeue=True)
+
+
 async def consume_rejected() -> None:
     url = amqp_url()
     if not url:
@@ -63,17 +85,8 @@ async def consume_rejected() -> None:
     exchange = await channel.declare_exchange(
         "stream321.events", aio_pika.ExchangeType.TOPIC, durable=True
     )
-    queue = await channel.declare_queue("media.video-rejected", durable=True)
+    queue = await channel.declare_queue(QUEUE, durable=True)
     await queue.bind(exchange, routing_key="video.rejected")
     async with queue.iterator() as messages:
         async for message in messages:
-            try:
-                payload = json.loads(message.body)
-            except json.JSONDecodeError:
-                await message.reject(requeue=False)
-                continue
-            try:
-                handle_rejected_payload(payload)
-                await message.ack()
-            except Exception:
-                await message.nack(requeue=True)
+            await handle_rejected_message(message)
