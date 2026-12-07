@@ -1,9 +1,11 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from . import metrics
 from .config import amqp_url, data_dir
 from .messaging import consume_rejected
 from .routers import stream, upload
@@ -28,6 +30,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(metrics.MetricsMiddleware)
+logging.getLogger("uvicorn.access").addFilter(metrics.QuietPathsFilter())
+app.include_router(metrics.router)
 app.include_router(upload.router)
 app.include_router(stream.router)
 

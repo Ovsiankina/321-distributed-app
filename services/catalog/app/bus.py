@@ -6,8 +6,14 @@ import os
 import uuid
 from datetime import datetime, timezone
 
+from . import metrics
 from .db import SessionLocal
 from .events import ingest_uploaded
+
+QUEUE = "catalog.video-uploaded"
+# Créées à l'import : les deux séries valent 0 avant le premier message.
+PROCESSED = metrics.MESSAGES_PROCESSED.labels(queue=QUEUE)
+REJECTED = metrics.MESSAGES_REJECTED.labels(queue=QUEUE)
 
 
 def amqp_url() -> str:
@@ -52,6 +58,33 @@ async def publish_messages(pairs: list[tuple[str, dict]]) -> None:
         await connection.close()
 
 
+async def handle_uploaded_message(message, publish) -> None:
+    """Traite un message de la queue : ack, reject ou nack selon MIGRATION_V2 5.3."""
+    try:
+        payload = json.loads(message.body)
+    except json.JSONDecodeError:
+        await message.reject(requeue=False)
+        REJECTED.inc()
+        return
+    pending: list[tuple[str, dict]] = []
+    db = SessionLocal()
+    try:
+        await asyncio.to_thread(
+            ingest_uploaded,
+            db,
+            payload,
+            lambda kind, data: pending.append((kind, data)),
+        )
+        for kind, data in pending:
+            await publish(kind, data)
+        await message.ack()
+        PROCESSED.inc()
+    except Exception:
+        await message.nack(requeue=True)
+    finally:
+        db.close()
+
+
 async def consume_uploaded() -> None:
     url = amqp_url()
     if not url:
@@ -64,7 +97,7 @@ async def consume_uploaded() -> None:
     exchange = await channel.declare_exchange(
         "stream321.events", aio_pika.ExchangeType.TOPIC, durable=True
     )
-    queue = await channel.declare_queue("catalog.video-uploaded", durable=True)
+    queue = await channel.declare_queue(QUEUE, durable=True)
     await queue.bind(exchange, routing_key="video.uploaded")
 
     async def publish(kind: str, data: dict) -> None:
@@ -85,24 +118,4 @@ async def consume_uploaded() -> None:
 
     async with queue.iterator() as messages:
         async for message in messages:
-            try:
-                payload = json.loads(message.body)
-            except json.JSONDecodeError:
-                await message.reject(requeue=False)
-                continue
-            pending: list[tuple[str, dict]] = []
-            db = SessionLocal()
-            try:
-                await asyncio.to_thread(
-                    ingest_uploaded,
-                    db,
-                    payload,
-                    lambda kind, data: pending.append((kind, data)),
-                )
-                for kind, data in pending:
-                    await publish(kind, data)
-                await message.ack()
-            except Exception:
-                await message.nack(requeue=True)
-            finally:
-                db.close()
+            await handle_uploaded_message(message, publish)

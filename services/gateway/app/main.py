@@ -1,9 +1,11 @@
+import logging
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from . import metrics
 from .routers import auth, catalog, fallback, home, streaming, subtitles, v2
 
 
@@ -25,7 +27,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(metrics.MetricsMiddleware)
+logging.getLogger("uvicorn.access").addFilter(metrics.QuietPathsFilter())
 
+app.include_router(metrics.router)
 app.include_router(home.router)
 app.include_router(catalog.router)
 app.include_router(subtitles.router)

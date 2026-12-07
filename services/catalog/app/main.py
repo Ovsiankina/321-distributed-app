@@ -6,7 +6,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 import asyncio
+import logging
 
+from . import metrics
 from .bus import amqp_url, consume_uploaded, publish_messages
 from .db import SessionLocal, init_db, ping_database
 from .events import startup_messages
@@ -42,6 +44,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(metrics.MetricsMiddleware)
+logging.getLogger("uvicorn.access").addFilter(metrics.QuietPathsFilter())
+app.include_router(metrics.router)
 app.include_router(catalog.router)
 
 
