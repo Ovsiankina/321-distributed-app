@@ -15,9 +15,8 @@
 //   Gateway, Broker, Database, Storage, WebApp : mêmes formes que la cible.
 //
 // Les positions reprennent celles de to-be/workspace.dsl : asis-c2 et tobe-c2
-// se comparent côte à côte. Absents par rapport à la cible : le cache Redis de
-// la passerelle, les journaux sur le bus (exchange stream321.logs), Logstash,
-// Elasticsearch et Grafana.
+// se comparent côte à côte. Absent par rapport à la cible : Auth sur le bus
+// (favoris et video_refs).
 //
 // Détails non dessinés : la v1 (/api) est marquée dépréciée mais toujours
 // routée ; /api/subtitles pointe vers un service qui n'existe pas ;
@@ -132,7 +131,7 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle v
 
         container stream321 "asis-c2" "Conteneurs de Stream321, état actuel" {
             title "Stream321 - conteneurs (as-is)"
-            subtitle "Rouge : violation (trait) ou conteneur incomplet (bordure). Orange pointillé : bus. Absents : cache Redis, journaux sur le bus, Auth sur le bus."
+            subtitle "Rouge : violation (trait) ou conteneur incomplet (bordure). Orange pointillé : bus. Absent : Auth sur le bus."
             include *
             maxCrossings 0
             labelWidth 20

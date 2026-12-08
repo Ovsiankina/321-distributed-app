@@ -2,7 +2,7 @@
 
 > **Statut : stable, contraignant.** Ce document décrit l'architecture cible de
 > Stream321, décidée le 23 novembre 2026 et complétée le 30 novembre 2026
-> (cache de la Gateway, proxy inverse Traefik, observabilité). Toute
+> (proxy inverse Traefik, observabilité). Toute
 > contribution, humaine ou faite avec un agent IA, doit s'y conformer
 > (voir [`CONTRIBUTING.md`](../CONTRIBUTING.md), règle 2). Un écart se discute
 > et se corrige ici d'abord, dans une PR, avant tout code.
@@ -11,6 +11,12 @@
 > [État actuel et cible](#état-actuel-et-cible). On avance vers la cible par
 > les étapes de [`architecture/MIGRATION_V2.md`](architecture/MIGRATION_V2.md),
 > sans jamais casser l'API v1.
+>
+> **Décision du PO, 8 décembre 2026.** Le cache de la Gateway (Redis),
+> l'exchange `stream321.logs`, Logstash, Elasticsearch et Grafana sont
+> abandonnés. Les journaux restent sur la sortie standard des pods ;
+> Prometheus est le seul outil de supervision. Toutes les décisions de
+> [Questions ouvertes](#questions-ouvertes) sont confirmées comme proposées.
 
 Documents liés :
 
@@ -67,27 +73,25 @@ dépendances (`pip`, `apt`) s'installent et la suite de tests passe dans
 
 Ne pas ajouter : un service orchestrateur de saga, un appel HTTP entre
 services « temporaire », un volume commun à deux services, une bibliothèque
-Python partagée entre services, un nouveau microservice, un cache commun à
-plusieurs services, un outil d'observabilité appelé par le code d'un service
+Python partagée entre services, un nouveau microservice, un outil d'observabilité appelé par le code d'un service
 (les services ne connaissent que le bus et `/metrics`). Chacun de ces ajouts
 demande d'abord une modification de ce fichier.
 
 ## Composants
 
-Dix conteneurs (au sens C4) forment Stream321.
+Neuf conteneurs (au sens C4) forment Stream321.
 
 | Conteneur | Rôle | Stack | Code | Port |
 |-----------|------|-------|------|------|
 | Application web | SPA : accueil, recherche, lecteur, connexion, favoris, envoi de vidéo | React, TypeScript, servie par nginx | `frontend/` | 80 |
-| API Gateway | Point d'entrée unique. Sert `/api` (v1) et `/api/v2`, vérifie le JWT, route vers les services, transmet `Range`, diffuse les corps en flux. Met en cache les lectures publiques du Catalog et publie ses journaux d'accès sur le bus. N'agrège pas de réponses, ne contient pas de logique métier. | Python 3.12, FastAPI, httpx, redis, aio-pika | `services/gateway/` | 8000 |
-| Cache de la Gateway | Copies temporaires des réponses publiques du Catalog, avec expiration (TTL). Privé à la Gateway, partagé par ses réplicas. Jamais une source de vérité. | Redis 7 | | 6379 |
+| API Gateway | Point d'entrée unique. Sert `/api` (v1) et `/api/v2`, vérifie le JWT, route vers les services, transmet `Range`, diffuse les corps en flux. N'agrège pas de réponses, ne contient pas de logique métier. | Python 3.12, FastAPI, httpx, aio-pika | `services/gateway/` | 8000 |
 | Service Auth | Comptes, émission du JWT (Ed25519), favoris. Garde `video_refs`, sa copie locale des vidéos connues. | Python 3.12, FastAPI, SQLAlchemy, PyJWT, aio-pika | `services/auth/` | 8001 |
 | Base Auth | Tables `users`, `favorites`, `video_refs`, `processed_events` | MariaDB 11 | | 3306 |
 | Service Catalog | Métadonnées, recherche, miniatures servies depuis sa base. N'accède à aucun fichier vidéo. | Python 3.12, FastAPI, SQLAlchemy, aio-pika | `services/catalog/` | 8002 |
 | Base Catalog | Tables `videos` (miniature en colonne BLOB), `tags`, `processed_events` | MariaDB 11 | | 3306 |
 | Service Média | Reçoit les envois, écrit le MP4, crée la miniature (ffmpeg), sert la lecture avec `Range` (206). | Python 3.12, FastAPI, ffmpeg, aio-pika | `services/upload/` | 8003 |
 | Stockage vidéo | Fichiers `{video_id}.mp4`. Privé au Service Média. | Volume (PVC `media-videos`) | | |
-| Bus de messages | Le MOM : exchange topic `stream321.events`, une queue durable par service abonné ; exchange `stream321.logs` pour les journaux, une queue bornée | RabbitMQ 3 (AMQP 0-9-1) | | 5672 |
+| Bus de messages | Le MOM : exchange topic `stream321.events`, une queue durable par service abonné | RabbitMQ 3 (AMQP 0-9-1) | | 5672 |
 
 Le **Service Média** est le squelette `services/upload` étendu. Il n'existe
 pas de service Upload ni de service Streaming séparés : le service qui stocke
@@ -96,8 +100,7 @@ services autour des mêmes fichiers demanderaient soit un volume partagé
 (interdit par R4), soit un appel direct (interdit par R2), soit des vidéos
 dans le bus (interdit par R5). Le dossier garde le nom `services/upload`.
 
-**Traefik et les outils d'observabilité** (Prometheus, Grafana, Logstash,
-Elasticsearch) ne sont pas des conteneurs de Stream321 : ce sont des outils de
+**Traefik et Prometheus** ne sont pas des conteneurs de Stream321 : ce sont des outils de
 la plateforme, comme Kubernetes. Aucun code de service ne les appelle. Ils
 sont décrits en [Déploiement](#déploiement) et en
 [Observabilité](#observabilité), et n'apparaissent que dans le diagramme de
@@ -112,10 +115,8 @@ Ne pas les créer.
 |--------|--------|-----------|
 | Navigateur → Gateway → service | synchrone | JSON sur HTTP ; multipart pour l'envoi, `Range` pour la lecture |
 | Service → son propre stockage | synchrone, local | SQL (PyMySQL) ou système de fichiers |
-| Gateway → son cache | synchrone, local | RESP (Redis) |
 | Service → bus → service | asynchrone | AMQP, messages JSON |
-| Gateway et services → bus → Logstash | asynchrone | AMQP, journaux en JSON |
-| Prometheus → `/metrics` de chaque pod | synchrone, plateforme | HTTP, à intervalle fixe |
+| Prometheus → `/metrics` des pods, de Traefik et de RabbitMQ | synchrone, plateforme | HTTP, à intervalle fixe |
 
 ### Synchrone : la Gateway
 
@@ -128,19 +129,6 @@ Ne pas les créer.
 
 Le contrat complet (méthodes, codes, schémas, en-têtes) est dans
 [`API_GATEWAY.md`](API_GATEWAY.md). Ne pas le recopier ailleurs.
-
-**Cache de la Gateway.** Le cours cite le cache parmi les tâches communes
-d'une Gateway (cours 01, p.14).
-
-- Mis en cache : les réponses `200` en JSON de `GET /api/v2/catalog/*`,
-  pendant une durée courte (TTL).
-- Jamais mis en cache : la v1, `/api/v2/auth/*`, `/api/v2/stream/*`,
-  `/api/v2/upload/*`, toute requête qui porte un JWT, toute méthode autre que
-  `GET`.
-- Le cache est facultatif : si Redis ne répond pas, la Gateway appelle le
-  Catalog comme avant. Aucune route ne dépend de Redis.
-- Pas d'invalidation par message : une réponse expire seule, à la fin de son
-  TTL.
 
 ### Asynchrone : le bus de messages
 
@@ -167,28 +155,6 @@ d'une Gateway (cours 01, p.14).
 Le contrat complet des messages (champs de `data`, garanties, cas d'erreur)
 est dans [`MIGRATION_V2.md`, section 5](architecture/MIGRATION_V2.md#5-contrat-du-bus-de-messages).
 
-### Asynchrone : les journaux
-
-La Gateway et les trois services publient leurs journaux sur le bus, dans un
-exchange séparé des événements. Logstash, hors de Stream321, est le seul
-Subscriber (voir [Observabilité](#observabilité)).
-
-| Exchange | Publisher | Queue | Subscriber | Mode |
-|----------|-----------|-------|------------|------|
-| `stream321.logs` | Gateway, Auth, Catalog, Média | `logstash.logs` | Logstash | Queue (point à point) |
-
-- Le bus joue ici ses rôles du cours 02 (p.31) : découplage (un service ne
-  connaît pas Logstash), tolérance aux pannes (Logstash arrêté, les journaux
-  attendent dans la queue) et lissage de la charge.
-- **Un journal n'est pas un événement métier.** Ses garanties sont
-  volontairement plus faibles : message non persistant, pas de confirmation
-  côté Publisher, queue bornée qui abandonne les plus anciens journaux quand
-  elle est pleine. Un retard de Logstash ne doit jamais bloquer
-  `stream321.events`.
-- Publier un journal ne doit jamais faire échouer une requête : si le bus ne
-  répond pas, le journal reste sur la sortie standard du pod.
-- Aucun service ne consomme `stream321.logs`.
-
 ### L'envoi d'une vidéo : une saga par chorégraphie
 
 L'envoi traverse trois services sans transaction commune. Il est traité comme
@@ -212,7 +178,6 @@ publie `video.rejected`, Média supprime le fichier.
 | Base Auth | Service Auth | comptes, favoris, `video_refs` |
 | Base Catalog | Service Catalog | vidéos, miniatures, tags |
 | Stockage vidéo | Service Média | fichiers MP4 |
-| Cache de la Gateway | API Gateway | copies temporaires de réponses publiques du Catalog |
 | Queues RabbitMQ | le service abonné à la queue | messages en attente |
 
 - **Source de vérité.** Le Catalog pour les métadonnées d'une vidéo, Média
@@ -220,9 +185,6 @@ publie `video.rejected`, Média supprime le fichier.
 - **Cohérence à terme.** `video_refs` dans Auth est une copie : une vidéo
   publiée devient ajoutable en favori après un court délai. Aucun traitement
   ne suppose un ordre global des messages entre services.
-- **Le cache n'est qu'une copie.** Une vidéo publiée ou retirée apparaît dans
-  les réponses en cache au plus tard à la fin du TTL. Le Catalog reste la
-  source de vérité, et vider Redis ne perd aucune donnée.
 - **Le Catalog ne lit aucun fichier.** La miniature lui arrive dans
   `video.uploaded` ; il la range dans sa base et la sert lui-même.
 - **Média ne demande rien au Catalog** pour servir une vidéo : le nom du
@@ -235,9 +197,8 @@ publie `video.rejected`, Média supprime le fichier.
 
 ## Déploiement
 
-Cible : un cluster Kubernetes et deux namespaces. `stream321` héberge les dix
-conteneurs et Traefik ; `observability` héberge les outils de métriques et de
-journaux. Kubernetes n'est pas un conteneur C4 : c'est l'environnement qui
+Cible : un cluster Kubernetes et deux namespaces. `stream321` héberge les neuf
+conteneurs et Traefik ; `observability` héberge Prometheus. Kubernetes n'est pas un conteneur C4 : c'est l'environnement qui
 héberge les conteneurs.
 
 ![Déploiement Kubernetes](architecture/to-be/diagrams/tobe-k8s.svg)
@@ -247,7 +208,6 @@ héberge les conteneurs.
 | Deployment + Service LoadBalancer, 2 réplicas | `traefik` | proxy inverse et répartiteur de charge : seule entrée externe, termine TLS |
 | Ingress (classe `traefik`) | `stream321` | routes de l'entrée : `/api` vers `gateway`, `/` vers `spa` |
 | Deployment + Service ClusterIP, 2 réplicas | `spa`, `gateway`, `auth`, `catalog`, `media` | sans état, sondes sur `/health` |
-| Deployment + Service ClusterIP, 1 réplica | `redis` | cache de la Gateway ; aucun PVC, son contenu est jetable |
 | StatefulSet + PVC + Service, 1 réplica | `auth-db`, `catalog-db`, `rabbitmq` | une base par service |
 | PersistentVolumeClaim | `media-videos` | monté par le seul Deployment `media` (ReadWriteMany entre ses réplicas) |
 | ConfigMap | `stream321-config` | URLs des services par DNS du cluster |
@@ -258,9 +218,6 @@ Namespace `observability` :
 | Objet | Nom | Remarque |
 |-------|-----|----------|
 | StatefulSet + PVC + Service, 1 réplica | `prometheus` | collecte et garde les métriques |
-| Deployment + Service ClusterIP, 1 réplica | `logstash` | consomme la queue de journaux du bus |
-| StatefulSet + PVC + Service, 1 réplica | `elasticsearch` | index des journaux |
-| Deployment + Service ClusterIP, 1 réplica | `grafana` | tableaux de bord ; sources et tableaux fournis par ConfigMap |
 | Secret | `observability-secrets` | identifiants propres à ce namespace ; jamais versionné |
 
 - Le Service de Traefik est le seul de type `LoadBalancer`. Tous les autres
@@ -268,8 +225,8 @@ Namespace `observability` :
 - **Traefik et la Gateway ne font pas le même travail.** Traefik est un proxy
   inverse : il reçoit le trafic externe, termine TLS et répartit la charge
   entre les réplicas. La Gateway garde les tâches applicatives : JWT, routage
-  `/api/v2`, cache. Traefik n'envoie `/api` qu'à la Gateway (R1).
-- Grafana n'est pas exposé par Traefik : on y accède depuis le cluster
+  `/api/v2`. Traefik n'envoie `/api` qu'à la Gateway (R1).
+- Prometheus n'est pas exposé par Traefik : on y accède depuis le cluster
   (`kubectl port-forward`).
 - Chaque service garde son `Dockerfile` et son `docker-compose.yml`, qui
   servent à le développer seul.
@@ -279,24 +236,20 @@ Détail des manifestes : [`MIGRATION_V2.md`, section 7](architecture/MIGRATION_V
 
 ## Observabilité
 
-Deux flux séparés, tous deux hors du code métier.
+Prometheus est le seul outil de supervision, hors du code métier. Les journaux
+restent sur la sortie standard des pods (`kubectl logs`).
 
 | Besoin | Chemin | Outils |
 |--------|--------|--------|
-| Métriques : débit, erreurs, durées, messages en attente | Prometheus interroge `/metrics` de chaque pod, à intervalle fixe (pull) | Prometheus, puis Grafana |
-| Journaux : ce qui s'est passé, service par service | Gateway et services → bus (`stream321.logs`) → Logstash → Elasticsearch | RabbitMQ, Logstash, Elasticsearch, puis Grafana |
+| Métriques : débit, erreurs, durées, messages en attente | Prometheus interroge `/metrics` de chaque pod, à intervalle fixe (pull) | Prometheus |
+| Journaux : ce qui s'est passé, service par service | sortie standard de chaque pod | `kubectl logs` |
 
 - **Métriques.** La Gateway, Auth, Catalog et Média exposent `/metrics`, hors
   du préfixe `/api` : la route n'est donc jamais publique. Prometheus découvre
   les pods par l'API Kubernetes ; il interroge aussi Traefik et RabbitMQ. Un
   service ne connaît pas Prometheus et n'envoie rien : il répond seulement.
-- **Journaux.** Voir [Asynchrone : les journaux](#asynchrone--les-journaux).
-  Chaque journal est aussi écrit sur la sortie standard du pod.
-- **Grafana** lit Prometheus et Elasticsearch : un seul outil pour les
-  métriques et les journaux, donc pas de Kibana.
-- **Ces outils ne sont pas des microservices.** R2 et R4 visent les services
-  de Stream321. Grafana interroge Prometheus et Elasticsearch par leur API,
-  comme un client ; aucun service de Stream321 ne lit ces stockages.
+- **Prometheus n'est pas un microservice.** R2 et R4 visent les services de
+  Stream321 ; aucun service de Stream321 ne lit le stockage de Prometheus.
 - Dans le diagramme de déploiement, seules trois collectes de métriques sont
   tracées (Traefik, Gateway, RabbitMQ). Celles des trois services existent
   aussi : elles ne sont pas tracées pour garder le diagramme lisible, comme
@@ -307,30 +260,29 @@ Deux flux séparés, tous deux hors du code métier.
 Le code n'est pas encore à la cible. Avant de modifier un service, vérifier
 ce qui existe sur la branche de travail.
 
-| Élément | `main` | `dev` | Cible |
-|---------|--------|-------|-------|
-| Application web | oui, appelle le Catalog directement | idem | n'appelle que `/api/v2` |
-| Service Catalog et sa base | oui, lit les fichiers vidéo | idem | ne lit aucun fichier |
-| API Gateway | non | oui, v1 seulement | v1 et v2 |
-| Service Auth et sa base | non | oui, sans favoris | avec favoris et `video_refs` |
-| Service Média | non | squelette Upload, sans lecture | envoi et lecture |
-| Bus de messages | non | non | RabbitMQ |
-| Cache de la Gateway | non | non | Redis |
-| Journaux centralisés | non | non | bus, Logstash, Elasticsearch |
-| Métriques | non | non | `/metrics`, Prometheus, Grafana |
-| Kubernetes | non | non | manifestes `k8s/`, entrée par Traefik |
+- **API Gateway** : sert la v1 (marquée dépréciée) et la v2, avec JWT et `Range`.
+- **Service Auth** : pas encore de favoris, de `video_refs` ni de bus (en cours).
+- **Service Catalog** : consomme `video.uploaded`, publie `video.published`,
+  `video.removed` et `video.rejected`, miniatures dans sa base.
+- **Service Média** (`services/upload`) : envoi (202), miniature, lecture (206)
+  et consommation de `video.rejected`.
+- **Bus** : RabbitMQ en place. **Kubernetes** : manifestes derrière Traefik,
+  avec Prometheus.
+- **Application web** : appelle encore la v1 (migration vers la v2 en cours).
+- La v1 est retirée à l'étape 14, en cours cette semaine.
 
-Écarts connus aux règles, à corriger par la migration et à ne pas reproduire :
+Écarts restants, à corriger et à ne pas reproduire :
 
 | Écart | Où | Règle | Étape de migration |
 |-------|----|-------|--------------------|
 | La SPA contourne la Gateway | `frontend/vite.config.ts`, proxy `/api` vers le port 8002 | R1 | 1 |
-| Upload appelle le Catalog (`GET /health`) | `services/upload/app/catalog_client.py` (sur `dev`) | R2 | 9 |
-| Le Catalog lit les fichiers vidéo et crée les miniatures | `services/catalog/app/media.py` | R4 | 10 |
+| Code mort à supprimer : lecture des fichiers vidéo et création des miniatures par le Catalog | `services/catalog/app/media.py` | R4 | 10 |
+
+L'envoi n'appelle plus le Catalog (R2 respectée).
 
 L'ordre des travaux est le
 [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration) : dix-huit
-étapes, chacune livrable seule, la v1 restant fonctionnelle après chacune.
+étapes (les étapes 15 et 16 sont abandonnées), chacune livrable seule, la v1 restant fonctionnelle après chacune.
 
 ## Limites acceptées
 
@@ -338,20 +290,13 @@ La cible n'est volontairement pas parfaite. Ces points sont connus et ne sont
 pas à « corriger » sans décision d'équipe :
 
 - Média cumule envoi et lecture : les deux passent à l'échelle ensemble.
-- Bases, Broker, Redis, Prometheus et Elasticsearch en une seule instance :
+- Bases, Broker et Prometheus en une seule instance :
   pas de haute disponibilité.
 - La miniature voyage dans le message (JPEG réduit, 256 ko au plus).
 - Volume ReadWriteMany entre les réplicas de Média, plutôt qu'un stockage
   objet.
 - Le fichier d'une vidéo retirée du catalogue reste dans le Stockage vidéo.
-- Une réponse en cache peut dater : une vidéo retirée reste visible jusqu'à la
-  fin du TTL.
-- Les journaux sont perdus si le bus est arrêté ou si leur queue est pleine :
-  c'est le prix pour ne jamais bloquer les événements métier.
-- Seuls les journaux de la Gateway et des trois services sont centralisés.
-  Ceux de Traefik, de la SPA, des bases et du Broker restent sur la sortie
-  standard des pods.
-- Pas de traces distribuées, pas d'alertes, pas de NetworkPolicy, pas de
+- Pas de journaux centralisés, pas de traces distribuées, pas d'alertes, pas de NetworkPolicy, pas de
   conversion vidéo.
 
 Liste complète et justifications :
@@ -360,19 +305,16 @@ Liste complète et justifications :
 ## Questions ouvertes
 
 Les règles, les composants, les messages et les routes ci-dessus sont décidés.
-Restent des décisions de détail, proposées dans
+Les décisions de détail, proposées dans
 [`MIGRATION_V2.md`, section 10](architecture/MIGRATION_V2.md#10-décisions-de-détail-à-valider)
-et à confirmer en équipe avant l'étape qui les utilise. Les principales :
+sont confirmées par le PO (8 décembre 2026). Les principales :
 
-| Point | Proposition | Bloque l'étape |
-|-------|-------------|----------------|
-| Source du `channel_id` d'un créateur | claim `channel_id` du JWT, transmis en `X-Channel-Id` (confirmé, étape 3) | 3, 4 |
-| Contenu de `GET /api/v2/auth/favorites` | `videos` réduit à `id`, `title`, `channel_id` | 11 |
-| Formulaire d'envoi | multipart `file`, `title`, `description`, `tags` ; MP4 seulement (confirmé, `API_GATEWAY.md` + OpenAPI) | 9 |
-| Nom du dossier du Service Média | garder `services/upload` | 6 |
-| Durée de vie d'une réponse en cache | TTL de 30 secondes, réglable par variable d'environnement | 15 |
-| Format et taille de la queue des journaux | JSON (`timestamp`, `service`, `level`, `message`, `request_id`), 100 000 messages au plus | 16 |
-| Bibliothèque de métriques | `prometheus-client`, compteurs et durées par route et par code | 17 |
+| Point | Décision | Étape |
+|-------|----------|-------|
+| Source du `channel_id` d'un créateur | claim `channel_id` du JWT, transmis en `X-Channel-Id` (confirmé) | 3, 4 |
+| Contenu de `GET /api/v2/auth/favorites` | `videos` réduit à `id`, `title`, `channel_id` (confirmé) | 11 |
+| Formulaire d'envoi | multipart `file`, `title`, `description`, `tags` ; MP4 seulement (confirmé) | 9 |
+| Nom du dossier du Service Média | garder `services/upload` (confirmé) | 6 |
+| Bibliothèque de métriques | `prometheus-client`, compteurs et durées par route et par code (confirmé) | 17 |
 
-Tant qu'un point n'est pas confirmé, ne pas implémenter l'étape qu'il bloque.
 Une décision confirmée est reportée ici et dans le guide de migration.
