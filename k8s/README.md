@@ -68,8 +68,8 @@ lecture des Ingress, Deployment à 2 réplicas, Service `LoadBalancer`.
   et l'équipe reste libre de remplacer le Secret par un certificat signé sans
   toucher aux manifestes. Le port 80 reste ouvert ; aucune redirection
   automatique vers HTTPS n'est déclarée, l'issue #50 n'en demande pas.
-- Grafana n'est pas exposé par Traefik : l'Ingress n'a que les deux routes
-  ci-dessus, et la pile d'observabilité s'atteint par `kubectl port-forward`.
+- Prometheus n'est pas exposé par Traefik : l'Ingress n'a que les deux routes
+  ci-dessus, et Prometheus s'atteint par `kubectl port-forward`.
 
 ## Volume vidéo
 

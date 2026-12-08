@@ -82,7 +82,7 @@ data:
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
 ---
-# Service du StatefulSet. Grafana lit Prometheus à
+# Service du StatefulSet, joignable dans le cluster à
 # http://prometheus.observability.svc.cluster.local:9090
 apiVersion: v1
 kind: Service

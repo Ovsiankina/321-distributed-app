@@ -3,8 +3,8 @@
 Outils de la plateforme, hors de Stream321 : aucun service ne les appelle
 ([`ARCHITECTURE.md`, Observabilité](../../docs/ARCHITECTURE.md#observabilité) ;
 [`MIGRATION_V2.md`, 7.6](../../docs/architecture/MIGRATION_V2.md#76-observabilité)).
-Ce dossier contient Prometheus. Grafana, Logstash et Elasticsearch s'y
-ajouteront.
+Ce dossier contient Prometheus, seul outil de surveillance retenu (décision
+PO du 2026-12-08 : ni Grafana, ni Logstash, ni Elasticsearch).
 
 ## Déployer
 
