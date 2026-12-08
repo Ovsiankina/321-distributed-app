@@ -309,6 +309,14 @@ def test_r1_client_absolute_url_and_port(tmp_path):
     assert check(tmp_path / "good", "R1-client", {**ok, "frontend/src/a.ts": "fetch('/api/v2/catalog/videos')"}) == []
 
 
+def test_r1_client_external_link_is_not_flagged(tmp_path):
+    ok = {"frontend/vite.config.ts": VITE_OK}
+    bad = {**ok, "frontend/src/a.ts": "fetch('//media.stream321.local/api/stream/1')"}
+    assert check(tmp_path / "bad", "R1-client", bad)
+    good = {**ok, "frontend/src/a.ts": "export const REPO_URL = 'https://example.org/stream321'\n// see //media note\n"}
+    assert check(tmp_path / "good", "R1-client", good) == []
+
+
 def test_r1_client_nginx_proxy_pass(tmp_path):
     conf = "server {{\n  location /x/ {{ proxy_pass {t}; }}\n}}\n"
     bad_and_good(

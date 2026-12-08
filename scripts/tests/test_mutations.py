@@ -40,6 +40,8 @@ MUTATIONS = {
  "R1 ingress: kind overlay turns catalog Service into NodePort": add("deploy/kind/kustomization.yaml",
    "  - target:\n      kind: Service\n      name: catalog\n    patch: |-\n      - op: replace\n        path: /spec/type\n        value: NodePort\n"),
  "R1 client: SPA fetches a service by host:port": add("frontend/src/lib/direct.ts", "export const thumbs = () => fetch('http://localhost:8002/health')\n"),
+ "R1 client: SPA streams from another origin (protocol-relative URL)": add("frontend/src/lib/direct.ts",
+   "export const direct = (id: string) => fetch('//media.stream321.local/api/stream/' + id)\n"),
  "R1 client: SPA nginx proxies to catalog": sub("frontend/nginx.conf", "location / {", "location /catalog/ { proxy_pass http://catalog:8002; }\n    location / {"),
  "R2: media calls catalog with http.client, URL from env": add("services/upload/app/peer.py",
    "import http.client, os\n\ndef title(video_id):\n    c = http.client.HTTPConnection(os.environ['PEER_HOST'], 8002)\n    c.request('GET', '/api/catalog/videos/' + video_id)\n    return c.getresponse().read()\n"),
