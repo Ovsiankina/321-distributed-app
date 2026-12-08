@@ -47,7 +47,7 @@ export function TopBar() {
       <header className="top-bar">
         <Link to="/" className="top-bar-brand">
           <span className="top-bar-logo">S</span>
-          321-distributed-app
+          stream123
         </Link>
         <form className="top-bar-search-form" role="search" onSubmit={handleSearchSubmit}>
           <input
