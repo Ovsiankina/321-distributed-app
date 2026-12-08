@@ -1405,3 +1405,8 @@ def test_no_new_service_json_replicationcontroller_helmchart(tmp_path):
     )):
         assert check(tmp_path / str(n), "NO-NEW-SERVICE", bad)
     assert check(tmp_path / "good", "NO-NEW-SERVICE", {"k8s/catalog.yaml": ok, "k8s/c.json": '{"kind": "ConfigMap", "metadata": {"name": "x"}}'}) == []
+
+
+def test_r5_bare_decode_call_does_not_crash(tmp_path):
+    files = {"services/upload/app/x.py": "def decode(t):\n    return t\n\nasync def f(publish):\n    claims = decode('x')\n    await publish_event('video.uploaded', {'id': claims})\n"}
+    assert check(tmp_path, "R5-no-video-on-bus", files) == []

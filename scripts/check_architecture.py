@@ -1365,12 +1365,12 @@ def r5_no_video_on_bus(c: Ctx):
                 if f in filefns:
                     return True
                 # classifying a chunk (a detector helper, startswith, a small decoded slice) yields metadata, not content
-                if f in local and isinstance(n.func, ast.Name) or f in ("startswith", "endswith") or f == "decode" and isinstance(
+                if f in local and isinstance(n.func, ast.Name) or f in ("startswith", "endswith") or f == "decode" and isinstance(n.func, ast.Attribute) and isinstance(
                         n.func.value, ast.Subscript) and isinstance(n.func.value.slice, ast.Slice) and isinstance(n.func.value.slice.upper, ast.Constant) \
                         and n.func.value.slice.upper.value <= 4096:
                     continue
                 # `.read()` counts on an opened file only: a subprocess or popen output is not the video
-                if f in ("read_bytes", "b64encode", "open") or f == "read" and (
+                if f in ("read_bytes", "b64encode", "open") or f == "read" and isinstance(n.func, ast.Attribute) and (
                         isinstance(n.func.value, ast.Name) and n.func.value.id in handles or re.search(r"\bopen\(", ast.unparse(n.func.value))):
                     return True
             stack.extend(ast.iter_child_nodes(n))
