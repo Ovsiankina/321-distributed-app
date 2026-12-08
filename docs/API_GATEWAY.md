@@ -41,7 +41,7 @@ La v2 est l'API de l'architecture cible ([`ARCHITECTURE.md`](ARCHITECTURE.md)).
 - **La Gateway vérifie le JWT.** Sur les routes « JWT requis », elle contrôle `Authorization: Bearer <JWT>` (signature Ed25519, algorithme `EdDSA` seulement, `iss`, `aud`, `exp`, tolérance d'horloge de 30 s). JWT absent ou invalide : la Gateway répond `401 Authentification requise` sans appeler le microservice.
 - **En-têtes d'identité.** Après vérification, la Gateway transmet au microservice `X-User-Id` (claim `sub`) et, si le claim existe, `X-Channel-Id` (claim `channel_id`). Un `X-User-Id` ou un `X-Channel-Id` envoyé par le client est toujours retiré. `Authorization` reste transmis.
 - **En-têtes transmis au microservice** (liste fermée) : `Authorization`, `Content-Type`, `Content-Length`, `Range`, `If-Range`, les deux en-têtes d'identité, et `X-Forwarded-Prefix: /api/v2`.
-- **Corps en flux.** La Gateway ne charge en mémoire ni le corps de la requête, ni celui de la réponse. `Range`, `Content-Range`, `Accept-Ranges`, `Content-Length` et le code `206` passent tels quels.
+- **Corps en flux.** La Gateway ne charge en mémoire ni le corps de la requête, ni celui de la réponse. Les en-têtes de réponse du service et son code passent tels quels. Les routes de lecture HLS ne prennent pas en charge `Range` : elles répondent le fichier entier.
 - **Chemins des réponses.** `thumbnail_url` commence par `/api/v2`.
 - **Envoi asynchrone.** `POST /api/v2/upload/videos` répond `202` : la vidéo est acceptée, elle apparaît au catalogue plus tard. Il n'existe pas de route d'état ; le client consulte le catalogue.
 
@@ -60,7 +60,8 @@ La v2 est l'API de l'architecture cible ([`ARCHITECTURE.md`](ARCHITECTURE.md)).
 | GET | `/api/v2/catalog/search` | Catalog, `/api/catalog/search` | non | 200, 502 | 2 |
 | GET | `/api/v2/catalog/videos/{video_id}` | Catalog, `/api/catalog/videos/{video_id}` | non | 200, 404, 502 | 2 |
 | GET | `/api/v2/catalog/videos/{video_id}/thumbnail` | Catalog, `/api/catalog/videos/{video_id}/thumbnail` | non | 200, 404, 502 | 2 |
-| GET, HEAD | `/api/v2/stream/{video_id}` | Média, `/api/stream/{video_id}` | non | 200, 206, 400, 404, 502 | 5, 6 |
+| GET, HEAD | `/api/v2/stream/{video_id}/master.m3u8` | Média, `/api/stream/{video_id}/master.m3u8` | non | 200, 404, 502 | 20 |
+| GET, HEAD | `/api/v2/stream/{video_id}/{quality}/{file}` | Média, `/api/stream/{video_id}/{quality}/{file}` | non | 200, 404, 502 | 20 |
 | POST | `/api/v2/upload/videos` | Média, `/api/upload/videos` | oui, compte créateur | 202, 401, 403, 413, 415, 422, 502, 503 | 5, 9 |
 
 Hors de ces chemins, sous `/api/v2` : `404 Route inconnue`.
@@ -73,6 +74,9 @@ Particularités de corps (schémas dans le fichier OpenAPI) :
 | `POST /api/v2/auth/favorites/{video_id}` | Même corps. Auth valide la vidéo dans sa propre table, sans appeler le Catalog. |
 | `GET /api/v2/catalog/*` | Même corps. `thumbnail_url` commence par `/api/v2`. |
 | `POST /api/v2/upload/videos` | Corps et codes selon [`api/gateway.openapi.yaml`](api/gateway.openapi.yaml) et [`MIGRATION_V2.md`](architecture/MIGRATION_V2.md) §6.4 (étape 9). |
+| `GET /api/v2/stream/{video_id}/master.m3u8` | `Content-Type: application/vnd.apple.mpegurl`. Liste les qualités produites pour la vidéo. |
+| `GET /api/v2/stream/{video_id}/{quality}/{file}` | `quality` vaut `360p` ou `720p` ; `file` vaut `index.m3u8` (`application/vnd.apple.mpegurl`) ou `seg_NNN.ts` (`video/mp2t`). Tout autre chemin répond `404 Vidéo introuvable`. |
+| `GET /api/v2/catalog/videos/{video_id}` | `qualities` ne contient que les qualités produites ; `stream_modes` vaut `["hls"]`. |
 
 ### Retrait de la v1
 
@@ -85,11 +89,10 @@ Particularités de corps (schémas dans le fichier OpenAPI) :
 | 400 | `Email invalide` | Champ `email` invalide ou absent (inscription, login) |
 | 400 | `Mot de passe invalide` | Champ `password` invalide ou absent (inscription, login) |
 | 400 | `Requête invalide` | JSON illisible ou champ inconnu (inscription, login) |
-| 400 | `Qualité inconnue (360p ou 720p)` | Query `quality` du streaming |
 | 401 | `Authentification requise` | JWT absent ou invalide sur `/me` et les favoris |
 | 401 | `Identifiants incorrects` | Login |
 | 404 | `Route inconnue` | Préfixe non géré par la Gateway |
-| 404 | `Vidéo introuvable` | Vidéo, vignette ou fichier MP4 inconnu |
+| 404 | `Vidéo introuvable` | Vidéo, vignette, playlist ou segment inconnu, y compris une qualité non produite ou un nom de fichier hors motif |
 | 409 | `Cet email est déjà utilisé` | Inscription |
 | 429 | `Trop de tentatives, réessayez plus tard` | Login : 10 échecs en 60 s pour un même email, header `Retry-After` |
 | 502 | `Service indisponible` | Microservice injoignable |
@@ -105,7 +108,7 @@ Erreurs propres à la v2 :
 | 422 | `Vidéo illisible` | Envoi d'un fichier illisible ou de moins d'une seconde |
 | 503 | `Service indisponible` | Envoi alors que le bus de messages est injoignable : rien n'est gardé, le client peut réessayer |
 
-Le streaming répond aussi `206` quand la requête porte un header `Range`. Ce n'est pas une erreur.
+Il n'y a plus de `400` sur la lecture : l'ancienne route progressive `/api/v2/stream/{video_id}?quality=` est supprimée (étape 20) et répond `404 Route inconnue`.
 
 ## Tests
 
@@ -116,5 +119,6 @@ Tests attendus pour la v2, à livrer avec la route (`services/gateway/tests/`) :
 - le microservice reçoit le chemin sans `/v2` ;
 - une route « JWT requis » sans JWT, ou avec un JWT expiré, répond `401` sans appel au microservice ;
 - un `X-User-Id` envoyé par le client n'atteint pas le microservice ;
-- `Range` est transmis et le `206` revient avec `Content-Range` ;
+- les deux routes de lecture HLS transmettent au service le chemin sans `/v2`, avec l'identifiant, la qualité et le nom de fichier ;
+- `/api/v2/stream/{video_id}` seul, avec ou sans `?quality=`, répond `404 Route inconnue` ;
 - un chemin inconnu sous `/api/v2`, ou sous `/api` hors `/api/v2`, répond `404 Route inconnue`.

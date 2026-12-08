@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: API Gateway
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Contrat public de la Gateway : `GET /health` et `/api/v2/*`.
 
@@ -32,7 +32,7 @@ tags:
   - name: v2
     description: Contrat `/api/v2`
   - name: media
-    description: Envoi et livraison MP4 (Service Média, v2)
+    description: Envoi et livraison HLS (Service Média, v2)
 
 paths:
   /health:
@@ -339,7 +339,7 @@ paths:
                 qualities: [360p, 720p]
                 featured: true
                 subtitle_langs: [fr]
-                stream_modes: [mp4]
+                stream_modes: [hls]
                 subtitle_formats: [srt]
         "404":
           $ref: "#/components/responses/ResourceNotFound"
@@ -369,60 +369,87 @@ paths:
         "502":
           $ref: "#/components/responses/BadGateway"
 
-  /api/v2/stream/{video_id}:
+  /api/v2/stream/{video_id}/master.m3u8:
     parameters:
       - $ref: "#/components/parameters/VideoId"
-      - $ref: "#/components/parameters/QualityQuery"
     get:
       tags: [v2, media]
-      operationId: streamMp4V2
-      summary: Flux MP4 progressif
+      operationId: streamHlsMasterV2
+      summary: Playlist maître HLS
       description: |
         Visionnage anonyme, sans JWT. `HEAD` est accepté avec les mêmes
         en-têtes et sans corps.
-        Sans header `Range` : 200 et le fichier entier.
-        Avec `Range: bytes=0-65535` : 206 et la portion demandée.
-        La Gateway transmet `Range` et `If-Range` sans les modifier et
-        diffuse le corps en flux, sans le charger en mémoire.
+        La playlist liste les qualités réellement produites pour la vidéo :
+        `360p` toujours, `720p` si la source faisait au moins 720 de haut. Le
+        lecteur (hls.js, ou le lecteur natif de Safari) choisit la qualité
+        selon le débit.
+        La route n'est pas disponible avant la fin du réencodage, et la vidéo
+        n'est annoncée au catalogue qu'à ce moment.
+        La Gateway diffuse le corps en flux, sans le charger en mémoire.
+        `Range` n'est pas pris en charge : la réponse est le fichier entier.
       x-proxied-to: media
-      x-upstream-path: /api/stream/{video_id}
+      x-upstream-path: /api/stream/{video_id}/master.m3u8
       responses:
         "200":
-          description: Fichier MP4 complet
-          headers:
-            Accept-Ranges:
+          description: Playlist maître
+          content:
+            application/vnd.apple.mpegurl:
               schema:
                 type: string
-              example: bytes
+              example: |
+                #EXTM3U
+                #EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360
+                360p/index.m3u8
+                #EXT-X-STREAM-INF:BANDWIDTH=2700000,RESOLUTION=1280x720
+                720p/index.m3u8
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+  /api/v2/stream/{video_id}/{quality}/{file}:
+    parameters:
+      - $ref: "#/components/parameters/VideoId"
+      - $ref: "#/components/parameters/HlsQuality"
+      - $ref: "#/components/parameters/HlsFile"
+    get:
+      tags: [v2, media]
+      operationId: streamHlsFileV2
+      summary: Playlist d'une qualité ou segment HLS
+      description: |
+        Visionnage anonyme, sans JWT. `HEAD` est accepté avec les mêmes
+        en-têtes et sans corps.
+        `index.m3u8` est la playlist de la qualité ; `seg_NNN.ts` est un
+        segment d'environ 6 s. Le lecteur les demande à partir de
+        `master.m3u8`.
+        Média valide le chemin avant tout accès au disque : identifiant de
+        vidéo, qualité (`360p` ou `720p`) et nom de fichier sont contrôlés
+        un à un. Une qualité qui n'a pas été produite pour cette vidéo, un
+        nom de fichier hors motif ou un fichier absent répondent tous `404
+        Vidéo introuvable`.
+        La Gateway diffuse le corps en flux. `Range` n'est pas pris en
+        charge : la réponse est le fichier entier.
+      x-proxied-to: media
+      x-upstream-path: /api/stream/{video_id}/{quality}/{file}
+      responses:
+        "200":
+          description: Playlist ou segment
           content:
-            video/mp4:
+            application/vnd.apple.mpegurl:
+              schema:
+                type: string
+              example: |
+                #EXTM3U
+                #EXT-X-VERSION:3
+                #EXT-X-TARGETDURATION:6
+                #EXT-X-MEDIA-SEQUENCE:0
+                #EXTINF:6.000000,
+                seg_000.ts
+                #EXT-X-ENDLIST
+            video/mp2t:
               schema:
                 type: string
                 format: binary
-        "206":
-          description: Portion du fichier
-          headers:
-            Content-Range:
-              schema:
-                type: string
-              example: bytes 0-65535/137070
-            Accept-Ranges:
-              schema:
-                type: string
-              example: bytes
-          content:
-            video/mp4:
-              schema:
-                type: string
-                format: binary
-        "400":
-          description: Qualité invalide
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorDetail"
-              example:
-                detail: Qualité inconnue (360p ou 720p)
         "404":
           $ref: "#/components/responses/ResourceNotFound"
         "502":
@@ -436,10 +463,16 @@ paths:
       description: |
         JWT vérifié par la Gateway ; le compte doit être un compte créateur
         (claim `channel_id`).
-        Traitement asynchrone : `202` signifie que le fichier est accepté. La
-        vidéo apparaît au catalogue quand le Catalog a traité le message
-        `video.uploaded`. Si le Catalog la rejette, elle n'apparaît jamais et
-        le fichier est supprimé.
+        Traitement asynchrone : `202` signifie que le fichier est accepté,
+        lisible, et que le bus de messages répond. Média réencode ensuite la
+        vidéo en HLS (360p, et 720p si la source fait au moins 720 de haut),
+        supprime le fichier envoyé, puis publie `video.uploaded`. La vidéo
+        apparaît au catalogue quand le Catalog a traité ce message, donc
+        après le réencodage, qui peut prendre plusieurs minutes pour une vidéo
+        longue. Si le
+        réencodage échoue, ou si le Catalog rejette la vidéo, elle n'apparaît
+        jamais et ses fichiers sont supprimés. Il n'existe pas de route
+        d'état : le client renvoie la vidéo.
       x-proxied-to: media
       x-upstream-path: /api/upload/videos
       security:
@@ -535,14 +568,23 @@ components:
         type: string
         default: ""
       example: streaming
-    QualityQuery:
+    HlsQuality:
       name: quality
-      in: query
-      required: false
-      description: Défaut d'implémentation attendu, 720p.
+      in: path
+      required: true
+      description: Qualité de l'échelle HLS. Doit figurer dans `qualities` de la vidéo.
       schema:
         $ref: "#/components/schemas/Quality"
       example: 720p
+    HlsFile:
+      name: file
+      in: path
+      required: true
+      description: Playlist de la qualité ou segment.
+      schema:
+        type: string
+        pattern: '^(index\.m3u8|seg_[0-9]{3,5}\.ts)$'
+      example: seg_000.ts
 
   schemas:
     Quality:
@@ -656,6 +698,9 @@ components:
           example: /api/catalog/videos/intro-streaming/thumbnail
         qualities:
           type: array
+          description: |
+            Qualités réellement produites par Média pour cette vidéo. Le
+            lecteur n'en propose pas d'autres.
           items:
             $ref: "#/components/schemas/Quality"
         featured:
@@ -668,7 +713,7 @@ components:
           type: array
           items:
             type: string
-            enum: [mp4, hls]
+            enum: [hls]
         subtitle_formats:
           type: array
           items:
@@ -780,7 +825,7 @@ components:
 
   responses:
     ResourceNotFound:
-      description: Vidéo, vignette ou fichier vidéo introuvable.
+      description: Vidéo, vignette, playlist ou segment introuvable.
       content:
         application/json:
           schema:
