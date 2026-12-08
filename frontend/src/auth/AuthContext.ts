@@ -4,6 +4,7 @@ import type { User } from '../lib/types'
 export interface AuthState {
   user: User | null
   ready: boolean
+  isCreator: boolean
   login: (email: string, password: string) => Promise<void>
   register: (email: string, password: string) => Promise<void>
   logout: () => void

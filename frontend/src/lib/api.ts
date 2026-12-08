@@ -1,6 +1,8 @@
-import type { User, Video } from './types'
+import type { FavoriteRef, User, Video } from './types'
 
-// Every route follows the Gateway contract (docs/api/gateway.openapi.yaml).
+// Every route follows the Gateway v2 contract (docs/api/gateway.openapi.yaml).
+
+const API_BASE = '/api/v2'
 
 const TOKEN_KEY = '321-distributed-app_token'
 
@@ -22,13 +24,33 @@ export function onUnauthorized(handler: () => void): void {
 
 // `authed` routes are the bearerAuth ones in the contract: only they carry the token, and only
 // their 401 means a rejected session (login answers 401 for a wrong password).
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+// The creator flag is the `channel_id` claim of the JWT (read for display only: the Gateway enforces it).
+export function getChannelId(): string | null {
+  const payload = getToken()?.split('.')[1]
+  if (!payload) return null
+  try {
+    const claims = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))
+    return typeof claims.channel_id === 'string' ? claims.channel_id : null
+  } catch {
+    return null
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}, authed = false): Promise<T> {
   const headers = new Headers(init.headers)
-  if (init.body) headers.set('Content-Type', 'application/json')
+  if (typeof init.body === 'string') headers.set('Content-Type', 'application/json')
   const token = authed ? getToken() : null
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
-  const response = await fetch(path, { ...init, headers })
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers })
   if (response.status === 401 && token) {
     setToken(null)
     handleUnauthorized()
@@ -36,7 +58,7 @@ async function request<T>(path: string, init: RequestInit = {}, authed = false):
   if (response.status === 204) return undefined as T
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    throw new Error(typeof data.detail === 'string' ? data.detail : 'Erreur réseau')
+    throw new ApiError(typeof data.detail === 'string' ? data.detail : 'Erreur réseau', response.status)
   }
   return data as T
 }
@@ -48,34 +70,60 @@ interface TokenResponse {
 }
 
 export const api = {
-  videos: () => request<{ items: Video[]; total: number }>('/api/catalog/videos'),
-  featured: () => request<{ items: Video[] }>('/api/catalog/featured'),
+  videos: () => request<{ items: Video[]; total: number }>('/catalog/videos'),
+  featured: () => request<{ items: Video[] }>('/catalog/featured'),
   search: (q: string) =>
-    request<{ items: Video[]; q: string }>(`/api/catalog/search?q=${encodeURIComponent(q)}`),
-  video: (id: string) => request<Video>(`/api/catalog/videos/${encodeURIComponent(id)}`),
+    request<{ items: Video[]; q: string }>(`/catalog/search?q=${encodeURIComponent(q)}`),
+  video: (id: string) => request<Video>(`/catalog/videos/${encodeURIComponent(id)}`),
   login: (email: string, password: string) =>
-    request<TokenResponse>('/api/auth/login', {
+    request<TokenResponse>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
   register: (email: string, password: string) =>
-    request<TokenResponse>('/api/auth/register', {
+    request<TokenResponse>('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
-  me: () => request<User>('/api/auth/me', {}, true),
+  me: () => request<User>('/auth/me', {}, true),
   favorites: () =>
-    request<{ video_ids: string[]; videos: Video[] }>('/api/auth/favorites', {}, true),
+    request<{ video_ids: string[]; videos: FavoriteRef[] }>('/auth/favorites', {}, true),
   addFavorite: (id: string) =>
     request<{ ok: boolean; video_id: string }>(
-      `/api/auth/favorites/${encodeURIComponent(id)}`,
+      `/auth/favorites/${encodeURIComponent(id)}`,
       { method: 'POST' },
       true,
     ),
   removeFavorite: (id: string) =>
-    request<void>(`/api/auth/favorites/${encodeURIComponent(id)}`, { method: 'DELETE' }, true),
+    request<void>(`/auth/favorites/${encodeURIComponent(id)}`, { method: 'DELETE' }, true),
+}
+
+const UPLOAD_ERRORS: Record<number, string> = {
+  400: 'Formulaire invalide.',
+  401: 'Session expirée : reconnectez-vous.',
+  403: 'Compte créateur requis pour envoyer une vidéo.',
+  413: 'Fichier trop volumineux.',
+}
+
+export async function uploadVideo(fields: {
+  file: File
+  title: string
+  description: string
+  tags: string[]
+}): Promise<{ status: string; video_id: string }> {
+  const body = new FormData()
+  body.append('file', fields.file)
+  body.append('title', fields.title)
+  body.append('description', fields.description)
+  fields.tags.forEach((tag) => body.append('tags', tag))
+  try {
+    return await request('/upload/videos', { method: 'POST', body }, true)
+  } catch (err) {
+    if (err instanceof ApiError && UPLOAD_ERRORS[err.status]) throw new Error(UPLOAD_ERRORS[err.status])
+    throw err
+  }
 }
 
 export function streamUrl(videoId: string, quality: string): string {
-  return `/api/stream/${encodeURIComponent(videoId)}?quality=${encodeURIComponent(quality)}`
+  return `${API_BASE}/stream/${encodeURIComponent(videoId)}?quality=${encodeURIComponent(quality)}`
 }

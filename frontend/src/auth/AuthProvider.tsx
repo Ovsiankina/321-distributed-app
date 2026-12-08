@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api, getToken, onUnauthorized, setToken } from '../lib/api'
+import { api, getChannelId, getToken, onUnauthorized, setToken } from '../lib/api'
 import type { User } from '../lib/types'
 import { AuthContext, type AuthState } from './AuthContext'
 
@@ -23,6 +23,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       ready,
+      isCreator: user !== null && getChannelId() !== null,
       login: async (email, password) => {
         setToken((await api.login(email, password)).token)
         setUser(await api.me())

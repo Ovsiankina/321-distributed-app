@@ -5,15 +5,17 @@ suivent le contrat de la Gateway ([`docs/api/gateway.openapi.yaml`](../docs/api/
 
 ## Lancer en local
 
+Démarrer d'abord la Gateway (port 8000, voir `services/gateway`) et les services
+qu'elle route, puis :
+
 ```sh
 npm install
 npm run dev
 ```
 
-Tant que la Gateway (E0-04) n'existe pas, le serveur de dev Vite redirige `/api`
-vers le service catalogue sur `http://127.0.0.1:8002` (voir `vite.config.ts`).
-Les routes `/api/auth/*` et `/api/stream/*` répondent donc 404 : la connexion,
-les favoris et la lecture vidéo ne fonctionnent qu'avec la Gateway.
+Le serveur de dev Vite redirige `/api` vers la Gateway sur `http://127.0.0.1:8000`
+(voir `vite.config.ts`). L'application n'appelle que `/api/v2/*`. La page d'upload
+(`/upload`) n'apparaît dans la barre du haut que pour un compte créateur.
 
 ## Scripts
 
