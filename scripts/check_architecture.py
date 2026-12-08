@@ -16,7 +16,12 @@ ALIAS = {"media": "upload"}  # k8s calls the upload service "media"
 SERVICES = ["auth", "catalog", "gateway", "media", "upload"]
 HTTP_TOP = {"httpx", "requests", "aiohttp", "urllib", "socket"}  # `http.client` is matched separately
 SERVICE_DIRS = {"auth", "catalog", "gateway", "rabbitmq", "upload"}
-WORKLOADS = {"auth", "catalog", "gateway", "media", "spa", "traefik", "auth-db", "catalog-db", "rabbitmq", "prometheus"}
+# workload name -> its allowed container names (`containers` and `initContainers`)
+WORKLOADS = {
+    "auth": {"auth"}, "catalog": {"catalog"}, "gateway": {"gateway"}, "media": {"media"}, "spa": {"spa"},
+    "traefik": {"traefik"}, "auth-db": {"mariadb"}, "catalog-db": {"mariadb"}, "rabbitmq": {"rabbitmq"},
+    "prometheus": {"prometheus"},
+}
 QUEUE_PREFIX = {"auth": "auth.", "catalog": "catalog.", "upload": "media."}
 APP_DIRS = ("services/*/app/**/*.py",)
 DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "grafana", "cloudflare", r"stream321\.logs")
@@ -471,6 +476,23 @@ def no_new_service(c: Ctx):
         name = doc_name(doc)
         if kind and kind.group(1) in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod") and name not in WORKLOADS:
             c.add("NO-NEW-SERVICE", p, base, f"{kind.group(1)} {name} is not an allowed workload")
+        elif kind and name in WORKLOADS:
+            # shortcut: list items found by indentation, no YAML parser; flow-style `containers: [...]` is missed.
+            ind = None
+            for n, line in enumerate(doc.splitlines()):
+                m = re.match(r"^(\s*)(?:initContainers|containers):\s*$", line)
+                if m:
+                    ind, item = len(m.group(1)), None
+                    continue
+                m = re.match(r"^(\s*)(- )?(?:name:\s*(\S+))?", line)
+                if ind is None or not line.strip():
+                    continue
+                if len(m.group(1)) < ind or (len(m.group(1)) == ind and not m.group(2)):
+                    ind = None
+                    continue
+                item = len(m.group(1)) if item is None and m.group(2) else item
+                if m.group(2) and m.group(3) and len(m.group(1)) == item and m.group(3) not in WORKLOADS[name]:
+                    c.add("NO-NEW-SERVICE", p, base + n, f"container {m.group(3)} is not allowed in {name}")
 
 
 def r5_no_video_on_bus(c: Ctx):
