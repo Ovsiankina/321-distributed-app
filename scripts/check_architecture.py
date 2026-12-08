@@ -280,6 +280,13 @@ def r6_v2_in_gateway(c: Ctx):
 
 def r8_no_shared_code(c: Ctx):
     others = lambda s: {x for x in SERVICES if x != s}
+    for p in c.files("**/__init__.py"):  # a package kept outside the services is shared code
+        if p.relative_to(c.root).parts[0] not in ("services", "frontend", "scripts"):
+            c.add("R8-no-shared-code", p, 1, "python package outside services/*: shared code between services")
+    for p in c.files("services/*/requirements*.txt"):
+        for i, line in c.lines(p):
+            if re.match(r"\s*(-e\b|--editable\b)|.*(\.\./|file:)", line):
+                c.add("R8-no-shared-code", p, i, f"local or editable install: {line.strip()}")
     pkgs: dict[str, list[str]] = {}
     for d in c.files("services/*/*/__init__.py"):
         pkgs.setdefault(d.parent.name, []).append(c.service_of(d))
