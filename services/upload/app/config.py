@@ -10,15 +10,23 @@ def data_dir() -> Path:
     return Path(os.environ.get("UPLOAD_DATA_DIR", "/data/videos"))
 
 
-def max_upload_bytes() -> int:
-    raw = os.environ.get("UPLOAD_MAX_BYTES", str(512 * 1024 * 1024))
+def _positive_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, str(default))
     try:
-        size = int(raw)
+        value = int(raw)
     except (TypeError, ValueError) as exc:
-        raise ConfigError(f"UPLOAD_MAX_BYTES doit être un entier (reçu {raw!r})") from exc
-    if size <= 0:
-        raise ConfigError("UPLOAD_MAX_BYTES doit être strictement positif")
-    return size
+        raise ConfigError(f"{name} doit être un entier (reçu {raw!r})") from exc
+    if value <= 0:
+        raise ConfigError(f"{name} doit être strictement positif")
+    return value
+
+
+def max_upload_bytes() -> int:
+    return _positive_int("UPLOAD_MAX_BYTES", 512 * 1024 * 1024)
+
+
+def transcode_timeout_seconds() -> int:
+    return _positive_int("UPLOAD_TRANSCODE_TIMEOUT_SECONDS", 3600)
 
 
 def amqp_url() -> str:
