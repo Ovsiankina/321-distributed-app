@@ -686,6 +686,15 @@ def test_po_gateway_registry_dict_is_not_a_cache(tmp_path):
     assert check(tmp_path / "bad", "PO-no-dropped-tech", {"services/gateway/app/x.py": reg.replace("_UPSTREAMS", "_seen")})
 
 
+def test_po_gauge_and_upstream_registry_are_not_caches(tmp_path):
+    gauge = "_inflight: dict[str, int] = {}\n\n\ndef enter(r):\n    _inflight[r] = _inflight.get(r, 0) + 1\n\n\ndef leave(r):\n    _inflight[r] -= 1\n"
+    reg = "_UPSTREAMS: dict[str, str] = {}\n\n\ndef register(name, url):\n    _UPSTREAMS[name] = url\n\n\ndef resolve(name):\n    return _UPSTREAMS[name]\n"
+    assert check(tmp_path / "g", "PO-no-dropped-tech", {"services/gateway/app/x.py": gauge}) == []
+    assert check(tmp_path / "r", "PO-no-dropped-tech", {"services/gateway/app/x.py": reg}) == []
+    bad = "_bodies: dict = {}\n\n\ndef put(key, body):\n    _bodies[key] = body\n\n\ndef get(key):\n    return _bodies.get(key)\n"
+    assert check(tmp_path / "b", "PO-no-dropped-tech", {"services/gateway/app/x.py": bad})
+
+
 def test_po_dropped_tech_substring(tmp_path):
     bad_and_good(
         tmp_path, "PO-no-dropped-tech",
@@ -846,6 +855,35 @@ def test_r5_metadata_keys_are_not_payloads(tmp_path):
     assert check(tmp_path, "R5-no-video-on-bus", {"services/upload/app/x.py": (
         'a = {"video_id": v, "video_content_type": "video/mp4"}\nb = {"mp4_path": str(p)}\n'
         'c = {"file": name, "status": "received"}\nd = {"video_count": n, "video_duration_seconds": d, "video_title": "x"}\n')}) == []
+
+
+@pytest.mark.parametrize("body", [
+    'payload["video"] = b64(f.read_bytes())\n', "payload.update(video_bytes=b64(f.read_bytes()))\n",
+    "payload = dict(payload, video_bytes=b64(f.read_bytes()))\n",
+])
+def test_r5_payload_extended_before_publish(tmp_path, body):
+    tail = 'await publish_event("video.uploaded", payload)\n'
+    bad_and_good(
+        tmp_path, "R5-no-video-on-bus",
+        {"services/upload/app/x.py": "payload = {}\n" + body + tail},
+        {"services/upload/app/x.py": "payload = {}\n" + body.replace("payload", "other") + tail},
+    )
+
+
+def test_r5_amqp_message_body_is_the_file(tmp_path):
+    bad_and_good(
+        tmp_path, "R5-no-video-on-bus",
+        {"services/upload/app/x.py": 'await ex.publish(aio_pika.Message(body=f.read_bytes()), routing_key="video.uploaded")\n'},
+        {"services/upload/app/x.py": 'await ex.publish(aio_pika.Message(body=json.dumps(m).encode()), routing_key="video.uploaded")\n'},
+    )
+
+
+def test_r5_file_reads_that_are_not_published(tmp_path):
+    assert check(tmp_path, "R5-no-video-on-bus", {
+        "services/upload/app/x.py": 'import hashlib\nawait publish_event("video.uploaded", {"video_id": v, "sha256": hashlib.sha256(f.read_bytes()).hexdigest()})\n',
+        "services/auth/app/keys.py": 'def public_key(path):\n    with open(path) as h:\n        return {"algorithm": "EdDSA", "public_key": h.read()}\n',
+        "services/upload/app/meta.py": 'def head(path):\n    return {"content-length": str(path.stat().st_size), "accept-ranges": "bytes"}\n',
+    }) == []
 
 
 def test_bus_video_dot_noun_is_not_an_event_type(tmp_path):
