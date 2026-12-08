@@ -26,6 +26,6 @@ Known limits, one per line:
 
 Not checked: R3 (covered in practice by R2 + `BUS-contract`; no meaningful static test).
 
-`tests/test_mutations.py` applies 200 violations, one at a time, to a temp copy of the real repo and asserts the
+`tests/test_mutations.py` applies 214 violations, one at a time, to a temp copy of the real repo and asserts the
 lint reports each by its own rule (skipped when the repo root is not found). Run standalone with
 `python scripts/tests/test_mutations.py`.

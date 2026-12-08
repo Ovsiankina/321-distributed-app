@@ -8,5 +8,5 @@ def require_creator(request: Request) -> tuple[str, str]:
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentification requise")
     if not channel_id:
-        raise HTTPException(status_code=403, detail="Compte non créateur")
+        raise HTTPException(status_code=403, detail="Compte créateur requis")
     return user_id, channel_id

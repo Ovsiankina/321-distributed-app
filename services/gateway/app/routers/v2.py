@@ -70,7 +70,7 @@ async def stream_v2(video_id: str, request: Request):
 async def upload_v2(request: Request):
     identity = require_jwt(request)
     if not str(identity.get("channel_id") or "").strip():
-        raise HTTPException(status_code=403, detail="Compte non créateur")
+        raise HTTPException(status_code=403, detail="Compte créateur requis")
     return await forward_v2(
         request,
         upstream_base=config.upload_upstream_base(),
