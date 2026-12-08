@@ -60,6 +60,8 @@ MUTATIONS = {
    "\n\n@router.get(\"/api/catalog/videos\")\ndef v1_again():\n    return {}\n"),
  "R6: service declares v2 with a split prefix": add("services/catalog/app/routers/catalog.py",
    "\n\nv2 = APIRouter(prefix=\"/api\")\n\n\n@v2.get(\"/v2/catalog/extra\")\ndef extra():\n    return {}\n"),
+ "R6: service declares v2 through a constant prefix": add("services/catalog/app/routers/catalog.py",
+   "\n\nV2_PREFIX = \"/api/v2/catalog\"\nv2 = APIRouter(prefix=V2_PREFIX)\n\n\n@v2.get(\"/extra\")\ndef extra():\n    return {}\n"),
  "R7: Gateway forwards every client header": sub("services/gateway/app/proxy.py", "    headers = {\n        name: request.headers[name] for name in _V2_HEADERS if name in request.headers\n    }", "    headers = dict(request.headers)"),
  "R7: Gateway drops the JWT check on favorites": sub("services/gateway/app/routers/v2.py", 'return await _forward_auth("favorites", request, needs_jwt=True)', 'return await _forward_auth("favorites", request, needs_jwt=False)'),
  "R8: both services import a shared root package": lambda root: (add("common321/__init__.py", "X = 1\n")(root), add("services/auth/app/shared.py", "import common321\n")(root), add("services/catalog/app/shared.py", "import common321\n")(root)),
