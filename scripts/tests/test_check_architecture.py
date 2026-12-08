@@ -1164,9 +1164,26 @@ def test_r7_gateway_reading_or_filtering_headers_is_clean(tmp_path, src):
     'h = {k.decode(): v.decode() for k, v in request.scope["headers"] if k.decode() not in _HOP}\n',
     'h["x-user-id"] = request.cookies.get("uid", "")\n',
     'def cid(r):\n    return r.headers.get("x-user-id", "")\n',
+    'if (uid := request.headers.get("x-forwarded-user")):\n    h["x-user-id"] = uid\n',
+    'uid, _, _ = request.headers.get("x-forwarded-user", "").partition(",")\nh["x-user-id"] = uid\n',
+    'def _uid(request: Request):\n    return request.headers.get("x-forwarded-user")\nh["x-user-id"] = _uid(request)\n',
+    'h["x-user-id"] = request.query_params.get("user_id", "")\n',
+    'forward_v2(request, identity={"sub": request.headers.get("x-forwarded-user")})\n',
+    'forward_v2(request, identity={"sub": request.cookies.get("uid")})\n',
 ])
 def test_r7_gateway_relayed_or_derived_identity_is_flagged(tmp_path, src):
     assert check(tmp_path, "R7-identity", {"services/gateway/app/proxy.py": src})
+
+
+@pytest.mark.parametrize("src", [
+    'async def http_error(request: Request, exc: HTTPException):\n    return JSONResponse({}, headers=exc.headers)\n',
+    'def _copy(upstream):\n    return {k: v for k, v in upstream.headers.items() if k not in _HOP}\n',
+    'def _copy(upstream: httpx.Response):\n    return {k: v for k, v in upstream.headers.items() if k not in _HOP}\n',
+    'def _copy(response):\n    return dict(response.headers)\n',
+    'identity = require_jwt(request)\nforward_v2(request, identity=identity)\n',
+])
+def test_r7_gateway_response_or_exception_headers_are_not_client_headers(tmp_path, src):
+    assert not check(tmp_path, "R7-identity", {"services/gateway/app/proxy.py": src})
 
 
 def test_r9_dockerfiles(tmp_path):
