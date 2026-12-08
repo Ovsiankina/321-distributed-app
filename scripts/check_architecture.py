@@ -370,19 +370,20 @@ def contract_openapi(c: Ctx):
 
 def po_no_dropped_tech(c: Ctx):
     word = re.compile(r"\b(" + "|".join(DROPPED) + r")\b", re.I)
+    sub = re.compile("(" + "|".join(DROPPED) + ")", re.I)  # `aioredis`, `redis-py`: substring of a package or module name
     names = ("requirements*.txt", "package.json", "Dockerfile*", "docker-compose*.yml")
     for p in c.files(*(f"**/{n}" for n in names), "k8s/**/*.yaml", "deploy/**/*.yaml"):
         if {"scripts", "docs"} & set(p.relative_to(c.root).parts):
             continue
         for i, line in c.lines(p):
             code = re.sub(r"(^|\s)#.*", "", line) if p.suffix != ".json" else line
-            m = word.search(code)
+            m = (sub if p.name.startswith("requirements") else word).search(code)
             if m:
                 c.add("PO-no-dropped-tech", p, i, f"dropped tech {m.group(1).lower()}")
     for p in c.files("services/*/app/**/*.py", skip_tests=True):
         tree = c.py_ast(p)
         for ln, mod in imported_modules(tree) if tree else ():
-            if mod.split(".")[0].lower() in DROPPED:
+            if sub.search(mod):
                 c.add("PO-no-dropped-tech", p, ln, f"imports dropped tech {mod}")
         for n in strings(tree) if tree else ():
             if "stream321.logs" in n.value:
@@ -400,9 +401,23 @@ def po_no_dropped_tech(c: Ctx):
                            if m.split(".")[0] == "cachetools" or m in ("functools.lru_cache", "functools.cache")), None)
             elif isinstance(n, (ast.Assign, ast.AnnAssign)):
                 tg = n.targets if isinstance(n, ast.Assign) else [n.target]
-                hit = next((t.id for t in tg if isinstance(t, ast.Name) and re.match(r"(?i)_*cache", t.id)), None)
+                hit = next((t.id for t in tg if isinstance(t, ast.Name) and re.match(r"(?i)_*cache(?!_?control)", t.id)), None)
             if hit:
                 c.add("PO-no-dropped-tech", p, n.lineno, f"gateway cache ({hit}), caching was dropped")
+        # a module-level empty dict that a function fills is a cache, whatever its name
+        empty = lambda v: (isinstance(v, ast.Dict) and not v.keys) or (
+            isinstance(v, ast.Call) and not v.args and (getattr(v.func, "id", None) or getattr(v.func, "attr", None)) in ("dict", "OrderedDict"))
+        shared = {t.id for n in (tree.body if tree else ()) if isinstance(n, (ast.Assign, ast.AnnAssign)) and empty(n.value)
+                  for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+        for fn in ast.walk(tree) if tree else ():
+            for n in ast.walk(fn) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) else ():
+                tg = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, (ast.AugAssign, ast.AnnAssign)) else []
+                hit = next((t.value.id for t in tg if isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name) and t.value.id in shared), None)
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("setdefault", "update") \
+                        and isinstance(n.func.value, ast.Name) and n.func.value.id in shared:
+                    hit = n.func.value.id
+                if hit:
+                    c.add("PO-no-dropped-tech", p, n.lineno, f"gateway cache ({hit} is filled by a function), caching was dropped")
 
 
 def bus_contract(c: Ctx):
