@@ -994,7 +994,28 @@ def checks_jwt(fn, helpers=None, deps=(), seen=(), env=None) -> bool:
             stack.extend(_live(n, env, helpers))
         return False
 
-    return found(_trim(fn.body))
+    def protected(seq):  # seq: (statement, in a branch). Every path checks the JWT or ends in an error: an early `return forward(...)` is a path without
+        for i, (x, br) in enumerate(seq):
+            if isinstance(x, ast.If):
+                t, rest = _truth(x.test, env), seq[i + 1:]
+                body, orelse = ([(y, True) for y in b] for b in (x.body, x.orelse))
+                if t is None:
+                    return found([x.test]) or protected([*body, *rest]) and protected([*orelse, *rest])
+                return protected([*(body if t else orelse), *rest])
+            if found([x]):
+                return True
+            v = getattr(x, "value", None)
+            v = v.value if isinstance(v, ast.Await) else v
+            # on the main path only a clear error ends the path (status_code >= 400, an error builder): a forward or `Response(...)` is the answer
+            clear = isinstance(v, ast.Call) and (any(k.arg == "status_code" and isinstance(k.value, ast.Constant) and k.value.value >= 400 for k in v.keywords)
+                                                 or _error_helper(helpers.get(_name(v.func)), helpers))
+            if _exits([x], helpers) and (br or not isinstance(x, ast.Return) or clear):
+                return True
+            if isinstance(x, ast.Return):
+                return False
+        return False
+
+    return protected([(x, False) for x in fn.body])
 
 
 def contract_openapi(c: Ctx):
@@ -1032,28 +1053,6 @@ def contract_openapi(c: Ctx):
         if (path, m) not in spec_set:
             c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is not in gateway.openapi.yaml")
 
-    gw_svc = services(c).get("gateway")
-
-    def rank(key, seen=()):  # position of the include_router that serves a router: routers are served in include order
-        i = next((i for i, mt in enumerate(gw_svc.mounts) if key is not None and mt[2] == key), None)
-        up = None if i is None or gw_svc.mounts[i][3] in (None, *seen) else rank(gw_svc.mounts[i][3], (*seen, key))
-        return i if up is None else up
-
-    def before(r2, r):  # shortcut: include order is the order of the include_router calls as found, files in path order
-        if r2[2] == r[2] and r2[6] == r[6]:
-            return r2[3] < r[3]
-        # the `/api/v2/{path:path}` 404 fallback is no shadow across routers: it is meant to sit under every other route
-        return r2[0] != "/api/v2/{**}" and None not in (rank(r2[6]), rank(r[6])) and rank(r2[6]) < rank(r[6])
-
-    for r in routes:  # an earlier route (same router by line, else by include order) that matches this path serves it first
-        path, m, p, ln = r[:4]
-        for r2 in routes:
-            q, mm, ln2 = r2[0], r2[1], r2[3]
-            seg = lambda s: s.split("/")  # only `{**}` (a `{x:path}` converter, last) spans several segments: `/x/{id}` leaves `/x/a/b` alone
-            if mm == m and q != path and (path, m) in spec_set and before(r2, r) and len(seg(q)) <= len(seg(path)) and all(
-                    a in ("{}", "{**}") or a == b for a, b in zip(seg(q), seg(path))) and (len(seg(q)) == len(seg(path)) or seg(q)[-1] == "{**}"):
-                c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is shadowed by the earlier route {q} (line {ln2})")
-
     helpers = {}  # gateway functions by name, and module-level aliases holding a Depends/Security (Annotated[...])
     for p in c.files("services/gateway/app/**/*.py"):
         tree = c.py_ast(p) or ast.Module([], [])
@@ -1063,9 +1062,38 @@ def contract_openapi(c: Ctx):
         for f in tree.body:
             if isinstance(f, ast.Assign) and isinstance(f.targets[0], ast.Name):
                 helpers.setdefault(f.targets[0].id, f.value)
+    gw_svc = services(c).get("gateway")
+
+    def rank(key, seen=()):  # position of the include_router that serves a router: routers are served in include order
+        i = next((i for i, mt in enumerate(gw_svc.mounts) if key is not None and mt[2] == key), None)
+        up = None if i is None or gw_svc.mounts[i][3] in (None, *seen) else rank(gw_svc.mounts[i][3], (*seen, key))
+        return i if up is None else up
+
+    def pos(r):  # a router route sits where its router is included; a route declared on `app` sits before the next include_router of its file
+        if r[6] is not None:
+            return rank(r[6])
+        return next((i for i, mt in enumerate(gw_svc.mounts) if mt[3] is None and mt[0] == r[2] and mt[1].lineno > r[3]), len(gw_svc.mounts)) - .5
+
+    def before(r2, r):  # shortcut: include order is the order of the include_router calls as found, files in path order
+        if r2[2] == r[2] and r2[6] == r[6]:
+            return r2[3] < r[3]
+        return None not in (pos(r2), pos(r)) and pos(r2) < pos(r)
+
+    for r in routes:  # an earlier route (same router by line, else by include order) that matches this path serves it first
+        path, m, p, ln = r[:4]
+        for r2 in routes:
+            q, mm, ln2 = r2[0], r2[1], r2[3]
+            seg = lambda s: s.split("/")  # only `{**}` (a `{x:path}` converter, last) spans several segments: `/x/{id}` leaves `/x/a/b` alone
+            if q in ("/api/{**}", "/api/v2/{**}"):  # the unknown-route 404 fallbacks answer what nothing else does: never a shadow
+                continue
+            if mm == m and q != path and (path, m) in spec_set and before(r2, r) and len(seg(q)) <= len(seg(path)) and all(
+                    a in ("{}", "{**}") or a == b for a, b in zip(seg(q), seg(path))) and (len(seg(q)) == len(seg(path)) or seg(q)[-1] == "{**}"):
+                c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is shadowed by the earlier route {q} (line {ln2})")
+
     for path, m in sorted(secured):  # a security requirement in the spec must be enforced by the handler
         r = next((x for x in routes if (x[0], x[1]) == (path, m)), None) or next(
-            (x for x in routes if x[0].endswith("/{**}") and x[0] != "/api/v2/{**}" and x[1] == m and path.startswith(x[0][:-4])), None)
+            (x for x in sorted(routes, key=lambda x: -len(x[0])) if x[0].startswith("/api/v2/") and x[0].endswith("/{**}") and x[0] != "/api/v2/{**}"
+         and x[1] == m and path.startswith(x[0][:-4])), None)
         if r and not checks_jwt(r[4], helpers, r[5]):
             c.add("CONTRACT-openapi", r[2], r[3], f"{m.upper()} {path} requires security in the spec but the handler never checks the JWT")
 
