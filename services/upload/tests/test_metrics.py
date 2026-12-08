@@ -215,3 +215,31 @@ def test_publish_fails_loudly_when_no_queue_is_bound(client, monkeypatch):
     # an unroutable video.uploaded must raise (503), never vanish behind a 202
     assert seen.get("on_return_raises") is True
     assert seen.get("publisher_confirms") is True
+
+
+def test_publish_ignores_a_failing_close_after_the_confirm(client, monkeypatch):
+    import aio_pika
+
+    import app.messaging as messaging
+
+    class Exchange:
+        async def publish(self, *_a, **_k):
+            pass
+
+    class Channel:
+        async def declare_exchange(self, *_a, **_k):
+            return Exchange()
+
+    class Connection:
+        async def channel(self, **_):
+            return Channel()
+
+        async def close(self):
+            raise ConnectionError("close")
+
+    async def connect(_):
+        return Connection()
+
+    monkeypatch.setattr(messaging, "amqp_url", lambda: "amqp://x")
+    monkeypatch.setattr(aio_pika, "connect_robust", connect)
+    asyncio.run(messaging.publish_event("video.uploaded", {"video_id": "v"}))

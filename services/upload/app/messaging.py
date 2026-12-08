@@ -62,7 +62,11 @@ async def publish_event(event_type: str, data: dict) -> None:
             routing_key=event_type,
         )
     finally:
-        await connection.close()
+        # Publication déjà confirmée : un échec de fermeture ne doit pas la faire passer pour un échec.
+        try:
+            await connection.close()
+        except Exception:
+            logger.warning("fermeture de la connexion AMQP échouée", exc_info=True)
 
 
 def handle_rejected_payload(payload: dict) -> None:
