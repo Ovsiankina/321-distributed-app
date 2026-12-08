@@ -306,35 +306,27 @@ def r4_one_owner(c: Ctx):
 
 
 def r6_v2_in_gateway(c: Ctx):
-    files = [p for p in c.files(*APP_DIRS, skip_tests=True) if c.service_of(p) != "gateway"]
-    v2_services = {c.service_of(p) for p in files for n in ast.walk(c.py_ast(p) or ast.Module([], []))  # services with a router under /v2
-                   if isinstance(n, ast.Call) for k in n.keywords
-                   if k.arg == "prefix" and str(getattr(k.value, "value", "")).startswith("/v2")}
-    for p in files:
-        tree = c.py_ast(p)
-        if not tree:
+    for svc, S in services(c).items():
+        if svc == "gateway":
+            for path, m, p, ln, *_ in S.routes:
+                if not (path.startswith("/api/v2") or path in ("/health", "/metrics", "/api/{}")):
+                    c.add("R6-v2-in-gateway", p, ln, f"gateway route {m.upper()} {path} is outside /api/v2, /health and /metrics")
             continue
-        consts = str_consts(tree)
-        for n in ast.walk(tree):  # real route/router declarations, not docstrings
-            if isinstance(n, ast.Call):
-                for a in [*n.args, *(k.value for k in n.keywords)]:
-                    if isinstance(a, ast.Name):
-                        a = ast.Constant(consts.get(a.id), lineno=a.lineno)
-                    if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value.startswith("/api/v2"):
-                        c.add("R6-v2-in-gateway", p, a.lineno, "/api/v2 route outside services/gateway")
-                # shortcut: "/api" + "/v2/x" split across include_router and APIRouter is caught by the prefix shapes alone
-                for k in n.keywords:
-                    v = consts.get(k.value.id) if isinstance(k.value, ast.Name) else getattr(k.value, "value", None)
-                    if k.arg == "prefix" and isinstance(v, str) and (
-                            v.startswith("/v2") or (getattr(n.func, "attr", "") == "include_router" and (
-                                v.startswith("/api/v2") or (v.rstrip("/") == "/api" and c.service_of(p) in v2_services)))):
-                        c.add("R6-v2-in-gateway", p, n.lineno, f"prefix {v!r} builds /api/v2 outside services/gateway")
-    for path, m, p, ln, _ in routes_in(c, files):  # router prefix + path, e.g. "/api" + "/v2/x"
-        if path.startswith("/api/v2"):
-            c.add("R6-v2-in-gateway", p, ln, f"{m.upper()} {path} resolves to /api/v2 outside services/gateway")
-    for path, m, p, ln, _ in routes_in(c, c.files("services/gateway/app/**/*.py", skip_tests=True)):
-        if not (path.startswith("/api/v2") or path in ("/health", "/metrics", "/api/{}")):
-            c.add("R6-v2-in-gateway", p, ln, f"gateway route {m.upper()} {path} is outside /api/v2, /health and /metrics")
+        out = lambda p, ln, msg: c.add("R6-v2-in-gateway", p, ln, msg)
+        for mn, M in S.mods.items():  # a literal or constant naming /api/v2 in any call, e.g. APIRouter(prefix=...)
+            for n in ast.walk(M["tree"]):
+                for a in [*n.args, *(k.value for k in n.keywords)] if isinstance(n, ast.Call) else []:
+                    if (S.ev(mn, a) or "").startswith("/api/v2"):
+                        out(M["path"], a.lineno, "/api/v2 route outside services/gateway")
+        for p, n, _, parent, pre, _ in S.mounts:  # include_router prefix, even when the router itself is unresolved
+            if any((pf + pre).startswith("/api/v2") for pf in S.full(parent)):
+                out(p, n.lineno, f"prefix {pre!r} builds /api/v2 outside services/gateway")
+        for key, (_, p, ln) in S.routers.items():  # mounted prefixes + own prefix
+            if S.own_prefix(key).startswith("/v2") or any(f.startswith("/api/v2") for f in S.full(key)):
+                out(p, ln, "router prefix builds /api/v2 outside services/gateway")
+        for path, m, p, ln, *_ in S.routes:
+            if path.startswith("/api/v2"):
+                out(p, ln, f"{m.upper()} {path} resolves to /api/v2 outside services/gateway")
 
 
 def r8_no_shared_code(c: Ctx):
@@ -381,78 +373,208 @@ def norm(path: str):
     return re.sub(r"\{[^}]*\}", "{}", path)
 
 
-def str_consts(tree):
-    return {t.id: n.value.value for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign)) and isinstance(n.value, ast.Constant)
-            and isinstance(n.value.value, str) for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+class Svc:
+    """Routes of one service: module constants, APIRouter prefixes and include_router mounts folded into full paths."""
+
+    def __init__(self, c: Ctx, svc: str, paths):
+        app = c.root / "services" / svc / "app"
+        self.mods, self.routers, self.mounts, self.routes = {}, {}, [], []  # routers: (module, var) -> (call, file, line)
+        for p in paths:
+            tree = c.py_ast(p)
+            if tree:
+                parts = list(p.relative_to(app).with_suffix("").parts)
+                assigns = {t.id: n.value for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value
+                           for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+                self.mods[".".join(parts[:-1] if parts[-1] == "__init__" else parts)] = {
+                    "path": p, "tree": tree, "pkg": parts[:-1], "assigns": assigns, "imports": {}}
+        for m in self.mods.values():  # imports: name -> (module, None) for a module, (module, original name) otherwise
+            for n in ast.walk(m["tree"]):
+                if isinstance(n, ast.ImportFrom):
+                    tgt = [*(m["pkg"][:max(0, len(m["pkg"]) - n.level + 1)] if n.level else []), *filter(None, (n.module or "").split("."))]
+                    tgt = tgt[1:] if not n.level and tgt[:1] == ["app"] else tgt
+                    for a in n.names:
+                        sub = ".".join([*tgt, a.name])
+                        m["imports"][a.asname or a.name] = (sub, None) if sub in self.mods else (".".join(tgt), a.name)
+        for mn, m in self.mods.items():
+            for n in ast.walk(m["tree"]):
+                if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call) and isinstance(n.targets[0], ast.Name) \
+                        and (getattr(n.value.func, "id", None) or getattr(n.value.func, "attr", None)) == "APIRouter":
+                    self.routers[(mn, n.targets[0].id)] = (n.value, m["path"], n.lineno)
+        for mn, m in self.mods.items():
+            for n in ast.walk(m["tree"]):
+                if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "include_router" and n.args:
+                    kw = {k.arg: k.value for k in n.keywords}
+                    parent = self.rkey(mn, n.func.value.id) if isinstance(n.func.value, ast.Name) else None
+                    self.mounts.append((m["path"], n, self.target(mn, n.args[0]), parent,
+                                        (self.ev(mn, kw["prefix"]) if "prefix" in kw else "") or "", kw.get("dependencies")))
+        for mn, m in self.mods.items():
+            for n in ast.walk(m["tree"]):
+                for d in n.decorator_list if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) else []:
+                    if not (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and isinstance(d.func.value, ast.Name)):
+                        continue
+                    a0 = d.args[0] if d.args else next((k.value for k in d.keywords if k.arg == "path"), None)
+                    path = self.ev(mn, a0) if a0 is not None else None
+                    if path is None:
+                        continue
+                    if d.func.attr == "api_route":
+                        ms = next((k.value for k in d.keywords if k.arg == "methods"), None)
+                        methods = [e.value.lower() for e in getattr(ms, "elts", []) if isinstance(e, ast.Constant)]
+                    elif d.func.attr in ("get", "post", "put", "patch", "delete"):
+                        methods = [d.func.attr]
+                    else:
+                        continue
+                    key = self.rkey(mn, d.func.value.id)
+                    for full in self.full(key):
+                        for me in methods:
+                            self.routes.append((norm(full + path), me, m["path"], d.lineno, n, [*self.deps(key), *n.decorator_list]))
+
+    def ev(self, mn, n, depth=0):
+        """Value of a string expression: literal, f-string, `+`, module constant, imported constant. None if unknown."""
+        if depth > 8 or mn not in self.mods:
+            return None
+        M, d = self.mods[mn], depth + 1
+        if isinstance(n, ast.Constant):
+            return n.value if isinstance(n.value, str) else None
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+            a, b = self.ev(mn, n.left, d), self.ev(mn, n.right, d)
+            return a + b if a is not None and b is not None else None
+        if isinstance(n, ast.JoinedStr):  # an unknown part is a path parameter, "{}"
+            return "".join((self.ev(mn, v.value, d) or "{}") if isinstance(v, ast.FormattedValue) else v.value for v in n.values)
+        if isinstance(n, ast.Name):
+            if n.id in M["assigns"]:
+                return self.ev(mn, M["assigns"][n.id], d)
+            t, orig = M["imports"].get(n.id, (None, None))
+            return self.ev(t, ast.Name(orig), d) if orig else None
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):  # config.NAME
+            t, orig = M["imports"].get(n.value.id, (None, 1))
+            return self.ev(t, ast.Name(n.attr), d) if orig is None else None
+
+    def rkey(self, mn, name, depth=0):
+        """(module, variable) of the APIRouter that `name` designates in `mn`, following imports."""
+        if (mn, name) in self.routers:
+            return (mn, name)
+        t, orig = self.mods[mn]["imports"].get(name, (None, None))
+        return self.rkey(t, orig, depth + 1) if orig and t in self.mods and depth < 8 else None
+
+    def target(self, mn, a):
+        if isinstance(a, ast.Name):
+            return self.rkey(mn, a.id)
+        if isinstance(a, ast.Attribute) and isinstance(a.value, ast.Name):  # mod.router
+            t, orig = self.mods[mn]["imports"].get(a.value.id, (None, 1))
+            mods = [t] if orig is None else [k for k in self.mods if k.split(".")[-1] == a.value.id]  # not imported: match by file name
+            return next((k for k in (self.rkey(m, a.attr) for m in mods if m in self.mods) if k), None)
+
+    def own_prefix(self, key):
+        call, mn = self.routers[key][0], key[0]
+        return next((self.ev(mn, k.value) for k in call.keywords if k.arg == "prefix"), None) or ""
+
+    def full(self, key, seen=()):
+        """Every full prefix a router is served under: the prefixes of its mounts, then its own."""
+        if key is None or key in seen:
+            return [""]
+        mounted = [pf + m[4] for m in self.mounts if m[2] == key for pf in self.full(m[3], (*seen, key))]
+        return [pf + self.own_prefix(key) for pf in mounted or [""]]
+
+    def deps(self, key, seen=()):
+        """`dependencies=` of a router and of the include_router calls that mount it (any mount counts)."""
+        if key is None or key in seen:
+            return []
+        own = [k.value for k in self.routers[key][0].keywords if k.arg == "dependencies"]
+        return [*own, *(x for m in self.mounts if m[2] == key for x in [m[5], *self.deps(m[3], (*seen, key))] if x is not None)]
+
+
+def services(c: Ctx):
+    """One Svc per service, built once per run."""
+    if not hasattr(c, "svc"):
+        by = {}
+        for p in c.files(*APP_DIRS, skip_tests=True):
+            by.setdefault(c.service_of(p), []).append(p)
+        c.svc = {s: Svc(c, s, ps) for s, ps in by.items()}
+    return c.svc
 
 
 def routes_in(c: Ctx, files):
-    routes = []  # (path, method, file, line, handler)
-    mounts = {}  # (service, module) -> prefix given to include_router(module.router, prefix=...)
-    # shortcut: only `include_router(<module>.router, prefix="<literal>")` is resolved, not aliases or constants
-    for q in c.files(*APP_DIRS, skip_tests=True):
-        for n in ast.walk(c.py_ast(q) or ast.Module([], [])):
-            if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "include_router" and n.args and isinstance(n.args[0], ast.Attribute) \
-                    and isinstance(n.args[0].value, ast.Name):
-                for k in n.keywords:
-                    if k.arg == "prefix" and isinstance(getattr(k.value, "value", None), str):
-                        mounts[(c.service_of(q), n.args[0].value.id)] = k.value.value
-    for p in files:
-        tree = c.py_ast(p)
-        if not tree:
-            continue
-        prefixes = {}
-        consts = str_consts(tree)
-        def val(v):  # a constant, a named constant, or a concatenation of those ("/api" + "/v2/x")
-            if isinstance(v, ast.BinOp) and isinstance(v.op, ast.Add):
-                a, b = val(v.left), val(v.right)
-                return a + b if isinstance(a, str) and isinstance(b, str) else None
-            return consts.get(v.id) if isinstance(v, ast.Name) else getattr(v, "value", None)
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call) and isinstance(n.targets[0], ast.Name):
-                for kw in n.value.keywords:
-                    if kw.arg == "prefix" and isinstance(val(kw.value), str):
-                        prefixes[n.targets[0].id] = val(kw.value)
-        for n in ast.walk(tree):
-            if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            for d in n.decorator_list:
-                if not (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.args):
-                    continue
-                if not (isinstance(val(d.args[0]), str) and isinstance(d.func.value, ast.Name)):
-                    continue
-                attr = d.func.attr
-                if attr == "api_route":
-                    ms = next((k.value for k in d.keywords if k.arg == "methods"), None)
-                    methods = [e.value.lower() for e in getattr(ms, "elts", []) if isinstance(e, ast.Constant)]
-                elif attr in ("get", "post", "put", "patch", "delete"):
-                    methods = [attr]
-                else:
-                    continue
-                full = mounts.get((c.service_of(p), p.stem), "") + prefixes.get(d.func.value.id, "") + val(d.args[0])
-                for m in methods:
-                    routes.append((norm(full), m, p, d.lineno, n))
-    return routes
+    """(full path, method, file, line, handler, dependency nodes) of the routes declared in `files`."""
+    files = set(files)
+    return [r for S in services(c).values() for r in S.routes if r[2] in files]
 
 
 def gateway_routes(c: Ctx):
     return routes_in(c, c.files("services/gateway/app/routers/*.py"))
 
 
-def checks_jwt(fn, helpers=None) -> bool:
-    # helpers: gateway functions taking `needs_jwt`; a needs_jwt=True call counts only if the helper really calls require_jwt.
-    for n in ast.walk(fn):
+def _truth(t):
+    """Constant truth value of a test, None when unknown."""
+    if isinstance(t, ast.Constant):
+        return bool(t.value)
+    if isinstance(t, ast.UnaryOp) and isinstance(t.op, ast.Not):
+        v = _truth(t.operand)
+        return None if v is None else not v
+    if isinstance(t, ast.BoolOp):
+        vs = [_truth(v) for v in t.values]
+        if isinstance(t.op, ast.And):
+            return False if False in vs else True if all(v is True for v in vs) else None
+        return True if True in vs else False if all(v is False for v in vs) else None
+
+
+def _swallows(h) -> bool:
+    """An except clause that catches HTTPException and neither raises nor returns."""
+    t = h.type
+    names = {getattr(e, "id", None) or getattr(e, "attr", None) for e in (t.elts if isinstance(t, ast.Tuple) else [t])}
+    return (t is None or bool(names & {"HTTPException", "Exception", "BaseException"})) \
+        and not any(isinstance(x, (ast.Raise, ast.Return)) for x in ast.walk(h))
+
+
+def _live(n):
+    """Children of `n` that can run: no dead branch, no swallowed try body, no nested def (called ones are followed by the caller)."""
+    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        return []
+    if isinstance(n, (ast.If, ast.IfExp)):
+        t = _truth(n.test)
+        body, orelse = ([x] if isinstance(x, ast.AST) else x for x in (n.body, n.orelse))
+        return [n.test, *([] if t is False else body), *([] if t is True else orelse)]
+    if isinstance(n, ast.Try):
+        return n.finalbody if any(_swallows(h) for h in n.handlers) else [*n.body, *n.handlers, *n.orelse, *n.finalbody]
+    return list(ast.iter_child_nodes(n))
+
+
+def _jwt_dep(node, helpers, seen) -> bool:
+    """`Depends(X)` / `Security(X)` in `node`, where X is require_jwt or a function that checks the JWT; an alias name is followed."""
+    for n in ast.walk(node):
+        if isinstance(n, ast.Call) and (getattr(n.func, "id", None) or getattr(n.func, "attr", None)) in ("Depends", "Security"):
+            a = n.args[0] if n.args else next((k.value for k in n.keywords if k.arg == "dependency"), None)
+            name = getattr(a, "id", None) or getattr(a, "attr", None)
+            h = helpers.get(name)
+            if name == "require_jwt" or (isinstance(h, (ast.FunctionDef, ast.AsyncFunctionDef)) and h not in seen and checks_jwt(h, helpers, (), (*seen, h))):
+                return True
+        elif isinstance(n, ast.Name) and n.id in helpers and not isinstance(helpers[n.id], (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and helpers[n.id] not in seen and _jwt_dep(helpers[n.id], helpers, (*seen, helpers[n.id])):  # Annotated alias
+            return True
+    return False
+
+
+def checks_jwt(fn, helpers=None, deps=(), seen=()) -> bool:
+    # helpers: name -> gateway function, or Annotated alias holding a Depends. A call to a function taking `needs_jwt` counts only
+    # with needs_jwt=True; an unknown function is assumed to ignore the JWT.
+    helpers, a = helpers or {}, fn.args
+    sig = [*deps, *fn.decorator_list, *(x.annotation for x in [*a.posonlyargs, *a.args, *a.kwonlyargs] if x.annotation), *a.defaults, *(d for d in a.kw_defaults if d)]
+    if any(_jwt_dep(x, helpers, (*seen, fn)) for x in sig):
+        return True
+    nested = {f.name: f for f in ast.walk(fn) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f is not fn}
+    stack = list(fn.body)
+    while stack:
+        n = stack.pop()
         if isinstance(n, ast.Call):
-            f = n.func
-            if (isinstance(f, ast.Name) and f.id == "require_jwt") or (isinstance(f, ast.Attribute) and f.attr == "require_jwt"):
+            name = getattr(n.func, "id", None) or getattr(n.func, "attr", None)
+            if name == "require_jwt":
                 return True
-            if (getattr(f, "id", None) or getattr(f, "attr", None)) == "Depends" and any(  # Depends(require_jwt), as default or in dependencies=[...]
-                    (getattr(a, "id", None) or getattr(a, "attr", None)) == "require_jwt" for a in n.args):
-                return True
-            if any(k.arg == "needs_jwt" and isinstance(k.value, ast.Constant) and k.value.value is True for k in n.keywords):
-                h = (helpers or {}).get(f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else "")
-                if h is not None and checks_jwt(h):  # unknown helper: assume it ignores the JWT
+            h = nested.get(name) or helpers.get(name)
+            if isinstance(h, (ast.FunctionDef, ast.AsyncFunctionDef)) and h is not fn and h not in seen:
+                gated = any(x.arg == "needs_jwt" for x in [*h.args.args, *h.args.kwonlyargs])
+                on = any(k.arg == "needs_jwt" and isinstance(k.value, ast.Constant) and k.value.value is True for k in n.keywords)
+                if (on or not gated) and checks_jwt(h, helpers, (), (*seen, fn, h)):
                     return True
+        stack.extend(_live(n))
     return False
 
 
@@ -482,7 +604,7 @@ def contract_openapi(c: Ctx):
         if (path, m) not in gw and not covered:
             c.add("CONTRACT-openapi", spec, i, f"{m.upper()} {path} has no gateway route")
     spec_set = {(p, m) for p, m, _ in docs}
-    for path, m, p, ln, _ in routes:
+    for path, m, p, ln, *_ in routes:
         if not path.startswith("/api/v2"):
             continue
         is_catch = path.endswith("/{}") and any(q.startswith(path[:-2]) for q, _ in spec_set)
@@ -491,15 +613,19 @@ def contract_openapi(c: Ctx):
         if (path, m) not in spec_set:
             c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is not in gateway.openapi.yaml")
 
-    helpers = {}
+    helpers = {}  # gateway functions by name, and module-level aliases holding a Depends/Security (Annotated[...])
     for p in c.files("services/gateway/app/**/*.py"):
-        for f in ast.walk(c.py_ast(p) or ast.Module([], [])):
-            if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(a.arg == "needs_jwt" for a in f.args.kwonlyargs + f.args.args):
-                helpers[f.name] = f
+        tree = c.py_ast(p) or ast.Module([], [])
+        for f in ast.walk(tree):
+            if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                helpers.setdefault(f.name, f)
+        for f in tree.body:
+            if isinstance(f, ast.Assign) and isinstance(f.targets[0], ast.Name):
+                helpers.setdefault(f.targets[0].id, f.value)
     for path, m in sorted(secured):  # a security requirement in the spec must be enforced by the handler
         r = next((x for x in routes if (x[0], x[1]) == (path, m)), None) or next(
             (x for x in routes if x[0].endswith("/{}") and x[0] != "/api/v2/{}" and x[1] == m and path.startswith(x[0][:-2])), None)
-        if r and not checks_jwt(r[4], helpers):
+        if r and not checks_jwt(r[4], helpers, r[5]):
             c.add("CONTRACT-openapi", r[2], r[3], f"{m.upper()} {path} requires security in the spec but the handler never checks the JWT")
 
 
