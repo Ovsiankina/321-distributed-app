@@ -31,25 +31,32 @@ export function WatchPage() {
 
   useEffect(() => {
     if (!videoId) return
-    // Unmount the previous video (and destroy its Hls instance) as soon as the URL changes.
-    setVideo(null)
-    setError(null)
+    // A late answer for the previous URL must not replace this one.
+    let current = true
     api
       .video(videoId)
       .then((loaded) => {
+        if (!current) return
         setVideo(loaded)
         setQuality(AUTO)
         setPlayerError(null)
       })
-      .catch((err: Error) => setError(err.message))
+      .catch((err: Error) => current && setError(err.message))
+    return () => {
+      current = false
+    }
   }, [videoId])
 
   useEffect(() => {
     if (!user || !videoId) return
+    let current = true
     api
       .favorites()
-      .then((res) => setFavorite(res.video_ids.includes(videoId)))
+      .then((res) => current && setFavorite(res.video_ids.includes(videoId)))
       .catch(() => undefined)
+    return () => {
+      current = false
+    }
   }, [user, videoId])
 
   // The <video> exists once the video is loaded. One Hls instance per video, destroyed on change.
