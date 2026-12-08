@@ -101,12 +101,18 @@ def r1_client(c: Ctx):
             if re.search(r"""['"`]//[\w-]""", line) or re.search(r":800[0-3]\b", line) or any(
                 # shortcut: a link kept in a variable is allowed; a loaded one is caught by loader, host or asset extension
                 not m.group(1).startswith("www.w3.org/") and (
-                    re.search(r"\b(fetch|XMLHttpRequest|EventSource|axios|src)\b|\.open\(", line)
+                    re.search(r"(\b(fetch|EventSource|axios\.?\w*)\(|\bsrc\s*=\s*\{?|\.open\(\s*['\"`]\w+['\"`]\s*,)\s*['\"`]$", line[: m.start()])
                     or re.match(r"(localhost|127\.0\.0\.1|(auth|catalog|gateway|media|upload|rabbitmq)\b)", m.group(1))
                     or re.search(r"\.(m3u8|mp4|ts|m4s|js|css|png|jpe?g|svg|webp|json)(\?|$)", m.group(1).split("#")[0])
                 )
                 for m in re.finditer(r"https?://([^\s'\"`)]+)", line)
             ):
+                c.add("R1-client", p, i, "SPA names an absolute URL or a service port, only /api/v2 is allowed")
+        # shortcut: a URL kept in a const is caught only when fetch(NAME ...) or fetch(`${NAME} ...`) appears in the same file
+        lines = list(c.lines(p))
+        for i, line in lines:
+            m = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*['\"`]https?://", line)
+            if m and any(re.search(r"\bfetch\(\s*[`'\"]?(\$\{)?" + m.group(1) + r"\b", l) for _, l in lines):
                 c.add("R1-client", p, i, "SPA names an absolute URL or a service port, only /api/v2 is allowed")
     nginx = c.root / "frontend/nginx.conf"
     if nginx.exists():
@@ -295,7 +301,7 @@ def r6_v2_in_gateway(c: Ctx):
 def r8_no_shared_code(c: Ctx):
     others = lambda s: {x for x in SERVICES if x != s}
     for p in c.files("**/__init__.py"):  # a package kept outside the services is shared code
-        if p.relative_to(c.root).parts[0] not in ("services", "frontend", "scripts"):
+        if p.relative_to(c.root).parts[0] not in ("services", "frontend", "scripts", "tests"):
             c.add("R8-no-shared-code", p, 1, "python package outside services/*: shared code between services")
     for p in c.files("services/*/requirements*.txt"):
         for i, line in c.lines(p):
@@ -471,11 +477,11 @@ def po_no_dropped_tech(c: Ctx):
                 hit = next((t.id for t in tg if isinstance(t, ast.Name) and re.match(r"(?i)_*cache(?!_?control)", t.id)), None)
             if hit:
                 c.add("PO-no-dropped-tech", p, n.lineno, f"gateway cache ({hit}), caching was dropped")
-        # a module-level empty dict that a function fills is a cache, whatever its name
+        # a module-level empty dict with a cache-like name that a function fills is a cache
         empty = lambda v: (isinstance(v, ast.Dict) and not v.keys) or (
             isinstance(v, ast.Call) and not v.args and (getattr(v.func, "id", None) or getattr(v.func, "attr", None)) in ("dict", "OrderedDict"))
         shared = {t.id for n in (tree.body if tree else ()) if isinstance(n, (ast.Assign, ast.AnnAssign)) and empty(n.value)
-                  for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+                  for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name) and re.search(r"(?i)cache|memo|responses|store|seen|_kv", t.id)}
         for fn in ast.walk(tree) if tree else ():
             for n in ast.walk(fn) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) else ():
                 tg = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, (ast.AugAssign, ast.AnnAssign)) else []
@@ -498,7 +504,7 @@ def bus_contract(c: Ctx):
         consts = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
                   for t in n.targets if isinstance(t, ast.Name)}
         for n in strings(tree):
-            if re.fullmatch(r"video\.(?!(?:mp4|webm|mkv|mov|m3u8|m4s|ts|jpe?g|png|vtt)$)[\w.-]+", n.value) and n.value not in ROUTING_KEYS:
+            if re.fullmatch(r"video\.[\w.-]*ed", n.value) and n.value not in ROUTING_KEYS:
                 c.add("BUS-contract", p, n.lineno, f"event type {n.value!r} not in the bus contract")
             if re.fullmatch(r"(auth|catalog|media)\.[a-z]+(?:-[a-z]+)+", n.value) and not n.value.startswith(own):
                 c.add("BUS-contract", p, n.lineno, f"queue {n.value!r} belongs to another service")
@@ -566,10 +572,12 @@ def r5_no_video_on_bus(c: Ctx):
         tree = c.py_ast(p)
         for n in ast.walk(tree) if tree else ():
             keys = [(k.value, k.lineno) for k in getattr(n, "keys", []) if isinstance(k, ast.Constant)]
+            if isinstance(n, ast.Dict):  # a MIME map ({".mp4": "video/mp4"}) is not a publish payload
+                keys = [x for x in keys if not str(x[0]).startswith(".")]
             if isinstance(n, ast.Call) and "publish" in ast.unparse(n.func):
                 keys += [(k.arg, n.lineno) for k in n.keywords]
             for key, ln in keys:
-                if re.search(r"(?i)^file$|mp4|video.*(bytes|base64|data|content)", str(key)):
+                if re.search(r"(?i)^file$|mp4|video(?!_metadata).*(bytes|base64|data|content)", str(key)):
                     c.add("R5-no-video-on-bus", p, ln, f"{key!r} key: video files must not travel on the bus")
 
 

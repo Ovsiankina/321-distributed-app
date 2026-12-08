@@ -344,6 +344,14 @@ def test_r1_client_external_link_is_not_flagged(tmp_path):
     assert check(tmp_path / "good", "R1-client", good) == []
 
 
+def test_r1_client_link_href_and_comment_are_not_flagged(tmp_path):
+    ok = {"frontend/vite.config.ts": VITE_OK}
+    clean = '<a href="https://github.com/x"><img src="/github.svg"/></a>\n// docs: https://example.org/API/fetch\n'
+    assert check(tmp_path / "good", "R1-client", {**ok, "frontend/src/a.tsx": clean}) == []
+    for i, bad in enumerate(['<img src="https://cdn.example.org/x" />', "const ORIGIN = 'https://stream.example.org'\nfetch(`${ORIGIN}/api/v2/x`)"]):
+        assert check(tmp_path / f"b{i}", "R1-client", {**ok, "frontend/src/a.tsx": bad}), bad
+
+
 def test_r1_client_nginx_proxy_pass(tmp_path):
     conf = "server {{\n  location /x/ {{ proxy_pass {t}; }}\n}}\n"
     bad_and_good(
@@ -451,6 +459,14 @@ def test_r8_root_level_package(tmp_path):
     )
 
 
+def test_r8_root_tests_dir_is_not_shared_code(tmp_path):
+    bad_and_good(
+        tmp_path, "R8-no-shared-code",
+        {"common321/__init__.py": ""},
+        {"tests/integration/__init__.py": ""},
+    )
+
+
 def test_bus_event_type_through_a_variable(tmp_path):
     src = 'kind = "{k}"\nawait publish_event(kind, {{}})\n'
     bad_and_good(
@@ -517,7 +533,13 @@ def test_po_gateway_filled_module_dict(tmp_path):
         {"services/gateway/app/x.py": "ROUTES = {}\n\n\ndef get(k):\n    return ROUTES.get(k)\n\n\ndef f():\n    local = {}\n    local['a'] = 1\n",
          "services/catalog/app/x.py": bad},
     )
-    assert check(tmp_path / "u", "PO-no-dropped-tech", {"services/gateway/app/x.py": "from collections import OrderedDict\nM = OrderedDict()\n\n\ndef f():\n    M.setdefault('a', 1)\n"})
+    assert check(tmp_path / "u", "PO-no-dropped-tech", {"services/gateway/app/x.py": "from collections import OrderedDict\n_seen = OrderedDict()\n\n\ndef f():\n    _seen.setdefault('a', 1)\n"})
+
+
+def test_po_gateway_registry_dict_is_not_a_cache(tmp_path):
+    reg = "_UPSTREAMS: dict = {}\n\n\ndef register(k, v):\n    _UPSTREAMS[k] = v\n"
+    assert check(tmp_path / "good", "PO-no-dropped-tech", {"services/gateway/app/x.py": reg}) == []
+    assert check(tmp_path / "bad", "PO-no-dropped-tech", {"services/gateway/app/x.py": reg.replace("_UPSTREAMS", "_seen")})
 
 
 def test_po_dropped_tech_substring(tmp_path):
@@ -566,6 +588,18 @@ def test_r5_other_video_key_names(tmp_path):
         {"services/upload/app/x.py": src.format(k="mp4_base64")},
         {"services/upload/app/x.py": src.format(k="thumbnail_jpeg_base64")},
     )
+
+
+def test_r5_mime_map_and_video_metadata_are_not_payloads(tmp_path):
+    bad_and_good(
+        tmp_path, "R5-no-video-on-bus",
+        {"services/upload/app/x.py": 'await publish_event("video.uploaded", {"video_data": d})\n'},
+        {"services/upload/app/x.py": 'MIME = {".mp4": "video/mp4"}\nawait publish_event("video.uploaded", {"video_metadata": m})\n'},
+    )
+
+
+def test_bus_video_dot_noun_is_not_an_event_type(tmp_path):
+    assert check(tmp_path, "BUS-contract", {"services/upload/app/x.py": "KIND = 'video.part'\n"}) == []
 
 
 def test_bus_video_file_name_is_not_an_event_type(tmp_path):
