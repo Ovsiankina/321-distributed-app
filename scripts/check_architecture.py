@@ -344,7 +344,7 @@ def r8_no_shared_code(c: Ctx):
             c.add("R8-no-shared-code", p, 1, "python package outside services/*: shared code between services")
     for p in c.files("services/*/requirements*.txt"):
         for i, line in c.lines(p):
-            if re.match(r"\s*(-e\b|--editable\b)|.*(\.\./|file:)", line):
+            if re.match(r"\s*(-e\b|--editable\b)|.*(\.\./|\bfile:)", nocomment(line)):
                 c.add("R8-no-shared-code", p, i, f"local or editable install: {line.strip()}")
     for p in c.files("services/*/requirements*.txt"):
         for i, line in c.lines(p):

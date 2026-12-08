@@ -492,6 +492,14 @@ def test_r8_root_level_package(tmp_path):
     )
 
 
+def test_r8_requirements_comment_is_not_a_source(tmp_path):
+    bad_and_good(
+        tmp_path, "R8-no-shared-code",
+        {"services/auth/requirements.txt": "-e ../../libs/common\n"},
+        {"services/auth/requirements.txt": "# Dockerfile: installs requirements.txt only\nfastapi\n"},
+    )
+
+
 def test_r8_root_tests_dir_is_not_shared_code(tmp_path):
     bad_and_good(
         tmp_path, "R8-no-shared-code",
