@@ -829,6 +829,19 @@ def test_kustomize_patch_entries_and_lists(tmp_path):
     assert check(tmp_path / "ok", "NO-NEW-SERVICE", ok) == []
 
 
+def test_kustomize_each_patch_has_its_own_target_and_no_helm(tmp_path):
+    ind = lambda t, n: "".join(" " * n + l + "\n" for l in t.splitlines())
+    gw = SP.replace("catalog", "gateway") + "      containers:\n        - name: gateway\n"
+    two = KUST.format(kind="Deployment", name="catalog", body="      - op: replace\n        path: /spec/replicas\n        value: 3\n") + "  - target:\n      kind: Deployment\n      name: gateway\n    patch: |-\n" + ind(gw, 6)
+    assert check(tmp_path / "ok", "NO-NEW-SERVICE", {"deploy/staging/kustomization.yaml": two}) == []
+    retarget = "  - target:\n      kind: Ingress\n      name: stream321\n    patch: |-\n      - op: replace\n        path: /spec/rules/0/http/paths/0/backend/service/name\n        value: {}\n"
+    assert check(tmp_path / "bad", "R1-ingress", {"deploy/kind/kustomization.yaml": "patches:\n" + retarget.format("media")})
+    assert check(tmp_path / "gw", "R1-ingress", {"deploy/kind/kustomization.yaml": "patches:\n" + retarget.format("gateway")}) == []
+    assert check(tmp_path / "helm", "NO-NEW-SERVICE", {"deploy/kind/kustomization.yaml": "helmCharts:\n  - name: r\n    repo: https://c.example.org\n"})
+    quoted = 'kind: "Deployment"\nmetadata:\n  name: recommender\n'
+    assert check(tmp_path / "quoted", "NO-NEW-SERVICE", {"k8s/apps/r.yaml": quoted})
+
+
 def test_r1_ingress_gateway_api_route(tmp_path):
     route = "apiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nspec:\n  rules:\n    - backendRefs:\n        - name: {n}\n          port: 8000\n"
     bad_and_good(tmp_path, "R1-ingress", {"k8s/r.yaml": route.format(n="media")}, {"k8s/r.yaml": route.format(n="gateway")})

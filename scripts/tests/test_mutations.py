@@ -54,6 +54,7 @@ MUTATIONS = {
    "  - target:\n      kind: Ingress\n      name: stream321\n    patch: |-\n      - op: add\n        path: /spec/defaultBackend\n        value:\n          service:\n            name: media\n            port:\n              number: 8003\n"),
  "R1 ingress: /stream path to media added by a kind overlay patch": add("deploy/kind/kustomization.yaml",
    "  - target:\n      kind: Ingress\n      name: stream321\n    patch: |-\n      - op: add\n        path: /spec/rules/0/http/paths/0\n        value:\n          path: /stream\n          pathType: Prefix\n          backend:\n            service:\n              name: media\n              port:\n                number: 8003\n"),
+ "R1 ingress: kind overlay JSON patch retargets the Ingress backend service name": add("deploy/kind/kustomization.yaml", "  - target:\n      kind: Ingress\n      name: stream321\n    patch: |-\n      - op: replace\n        path: /spec/rules/0/http/paths/0/backend/service/name\n        value: media\n"),
  "R1 ingress: catalog Deployment gets hostPort": sub("k8s/apps/catalog.yaml", "containerPort: 8002", "containerPort: 8002\n              hostPort: 8002"),
  "R1 ingress: Gateway API HTTPRoute sends /stream to media": add("k8s/ingress/route.yaml", "apiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: stream\nspec:\n  parentRefs:\n    - name: traefik\n  rules:\n    - matches:\n        - path:\n            type: PathPrefix\n            value: /stream\n      backendRefs:\n        - name: media\n          port: 8003\n"),
  "R1 ingress: kind overlay turns catalog Service into NodePort": add("deploy/kind/kustomization.yaml",
@@ -281,6 +282,8 @@ MUTATIONS = {
  "New microservice: second `- patch:` entry without target adds a sidecar": add(KUST, "  - patch: |-\n" + ind(SIDECAR, 6)),
  "New microservice: recommender Deployment wrapped in kind: List": add("deploy/kind/recommender.yaml", "apiVersion: v1\nkind: List\nitems:\n  - apiVersion: apps/v1\n    kind: Deployment\n    metadata:\n      name: recommender\n    spec:\n      template:\n        spec:\n          containers:\n            - name: recommender\n              image: stream321/recommender:1\n"),
  "New microservice: workload pulled as a remote kustomize resource": sub(KUST, "  - ../../k8s\n", "  - ../../k8s\n  - https://github.com/example/recommender//deploy?ref=v1\n"),
+ "New microservice: workload pulled by kustomize helmCharts": add(KUST, "helmCharts:\n  - name: recommender\n    repo: https://charts.example.org\n    version: 1.2.3\n"),
+ "New microservice: recommender Deployment with a quoted kind": add("k8s/apps/recommender.yaml", 'apiVersion: apps/v1\nkind: "Deployment"\nmetadata:\n  name: recommender\nspec:\n  template:\n    spec:\n      containers:\n        - name: recommender\n          image: stream321/recommender:1\n'),
  "CONTROL: SPA calls /api/catalog (lint must fail)": add("frontend/src/lib/direct.ts", "export const v1 = () => fetch('/api/catalog/videos')\n"),
 }
 
