@@ -968,6 +968,34 @@ def test_r7_gateway_relayed_identity_is_flagged(tmp_path, src):
     assert check(tmp_path, "R7-identity", {"services/gateway/app/proxy.py": src})
 
 
+@pytest.mark.parametrize("src", [
+    'if request.headers.get("x-user-id") is not None:\n    raise HTTPException(400)\n',
+    'h = {}\nfor name in _V2:\n    if name in ("x-user-id", "x-channel-id"):\n        continue\n    elif name in request.headers:\n        h[name] = request.headers[name]\n',
+    'h = {n: request.headers[n] for n in request.headers if n in ("authorization", "range")}\n',
+    'h = {n: request.headers[n] for n in request.headers if n not in ("x-user-id", "connection")}\n',
+    'h = request.headers\nauth = h.get("authorization")\nu["x-user-id"] = str(claims["sub"])\n',
+])
+def test_r7_gateway_reading_or_filtering_headers_is_clean(tmp_path, src):
+    assert not check(tmp_path, "R7-identity", {"services/gateway/app/proxy.py": src})
+    assert not check(tmp_path / "cors", "R7-identity", {"services/gateway/app/main.py": 'app.add_middleware(CORSMiddleware, allow_headers=["Authorization", "Content-Type"])\n'})
+
+
+@pytest.mark.parametrize("src", [
+    'h = request.headers\nu["x-user-id"] = h.get("x-user-id", "")\n',
+    '_UID = "x-user-id"\nu[_UID] = request.headers.get(_UID, "")\n',
+    '_FWD = {"authorization": "authorization", "x-user-id": "x-user-id"}\nh = {n: request.headers[n] for n in _FWD if n in request.headers}\n',
+    'h = {n: request.headers[n] for n in request.headers if n not in _HOP}\n',
+    'h = request.headers.mutablecopy()\n',
+    'client.build_request(m, t, headers=request.headers)\n',
+    '_V2 = ("range",)\n_V2 += ("x-user-id",)\nh = {n: request.headers[n] for n in _V2}\n',
+    'def pick(request, names):\n    return {n: request.headers[n] for n in names}\nh = pick(request, (*_V2, "x-user-id"))\n',
+    'u["x-user-id"] = request.headers.get("x-forwarded-user", "")\n',
+    'def cid(req: Request):\n    return req.headers.get("x-user-id")\n',
+])
+def test_r7_gateway_relayed_or_derived_identity_is_flagged(tmp_path, src):
+    assert check(tmp_path, "R7-identity", {"services/gateway/app/proxy.py": src})
+
+
 def test_r9_dockerfiles(tmp_path):
     bad_and_good(
         tmp_path, "R9-dockerfile",

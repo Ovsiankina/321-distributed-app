@@ -1085,16 +1085,42 @@ def r7_identity(c: Ctx):
             if name.lower() == "authorization" or name in ("HTTPBearer", "HTTPAuthorizationCredentials", "OAuth2PasswordBearer", "HTTPBasic"):
                 c.add("R7-identity", p, getattr(n, "lineno", 1), f"{c.service_of(p)} reads the Authorization header, only the Gateway does")
     for p in c.files("services/gateway/app/**/*.py", skip_tests=True):  # forward a whitelist, never every client header
-        for i, line in c.lines(p):
-            if re.search(r"dict\(\s*request\.headers|\*\*\s*request\.headers|request\.headers\.(items|raw|keys|multi_items|copy)\b", line):
-                c.add("R7-identity", p, i, "gateway forwards client headers wholesale")
         tree = c.py_ast(p) or ast.Module([], [])
+        fns = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        # names of the Request parameters, and of the names bound to their `.headers` (one file-wide scope: over-approximates)
+        reqs = {"request", "req"} | {a.arg for f in fns.values() for a in f.args.args + f.args.kwonlyargs
+                                     if a.annotation and re.fullmatch(r"(?!httpx)[\w.]*Request", ast.unparse(a.annotation))}
+        aliases = set()
+        is_hdr = lambda v: (isinstance(v, ast.Attribute) and v.attr == "headers" and isinstance(v.value, ast.Name) and v.value.id in reqs
+                            or isinstance(v, ast.Name) and v.id in aliases)
+        targets = lambda n: n.targets if isinstance(n, ast.Assign) else [n.target]
+        assigns = [n for n in ast.walk(tree) if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None]
+        for _ in range(2):
+            aliases |= {t.id for n in assigns if is_hdr(n.value) for t in targets(n) if isinstance(t, ast.Name)}
+        tainted = aliases | {t.id for n in assigns if any(is_hdr(x) for x in ast.walk(n.value)) for t in targets(n) if isinstance(t, ast.Name)}
         # data flow: a client header named x-user-* / x-channel-id read from request.headers, literally or through a loop variable
-        env = {}  # "NAME" / "cfg.attr" -> assigned value, to resolve a collection through constants and attributes
+        env = {}  # "NAME" / "cfg.attr" / parameter -> assigned value, to resolve a collection through constants, attributes and one call level
+
+        def grow(k, v):
+            env[k] = ast.BinOp(env[k], ast.Add(), v) if k in env else v
+
         for n in ast.walk(tree):
             if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
-                for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                for t in targets(n):
                     env.setdefault(ast.unparse(t), n.value)
+            elif isinstance(n, ast.AugAssign):
+                grow(ast.unparse(n.target), n.value)
+            elif isinstance(n, ast.Call):
+                if isinstance(n.func, ast.Attribute) and n.func.attr in ("append", "add", "extend", "update") and n.args:
+                    grow(ast.unparse(n.func.value), n.args[0])
+                f = fns.get(n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else "")
+                if f:  # bind the call's arguments to the parameters of the helper they feed
+                    params = [a.arg for a in f.args.args]
+                    for q, a in zip(params[1:] if isinstance(n.func, ast.Attribute) and params[:1] in (["self"], ["cls"]) else params, n.args):
+                        grow(q, a)
+                    for k in n.keywords:
+                        if k.arg:
+                            grow(k.arg, k.value)
 
         def strings(v, seen=()):  # lowercase string constants of a collection expression
             key = ast.unparse(v)
@@ -1104,23 +1130,28 @@ def r7_identity(c: Ctx):
                 return {v.value.lower()} if isinstance(v.value, str) else set()
             if isinstance(v, (ast.Tuple, ast.List, ast.Set)):
                 return set().union(*[strings(e.value if isinstance(e, ast.Starred) else e, seen) for e in v.elts]) if v.elts else set()
+            if isinstance(v, ast.Dict):  # keys and values: either side may be the header name
+                return set().union(*[strings(e, seen) for e in v.keys + v.values if e is not None]) if v.keys else set()
             if isinstance(v, ast.BinOp):
                 return strings(v.left, seen) | strings(v.right, seen)
             if isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr == "split":
                 sep = v.args[0].value if v.args and isinstance(v.args[0], ast.Constant) else None
                 return {x.strip().lower() for r in strings(v.func.value, seen + (key,)) for x in r.split(sep)}
+            if isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr in ("keys", "values", "items") and not v.args:
+                return strings(v.func.value, seen)
             if isinstance(v, ast.Call) and v.args:
                 return strings(v.args[0], seen)
             return strings(env[key], seen + (key,)) if key in env else set()
 
         ident = lambda names: any(re.match(r"x-(user-.*|channel-id)$", x) for x in names)
-        is_req = lambda v: isinstance(v, ast.Attribute) and v.attr == "headers" and isinstance(v.value, ast.Name) and v.value.id == "request"
+        # a read inside an `if` test only checks or rejects a header; with a walrus it could bind the value, so those stay flagged
+        exempt = {id(x) for i in ast.walk(tree) if isinstance(i, ast.If) and not any(isinstance(t, ast.NamedExpr) for t in ast.walk(i.test)) for x in ast.walk(i.test)}
 
         def read_keys(root):  # key expression of every request.headers[...] / .get(...) under root
             for r in ast.walk(root):
-                if isinstance(r, ast.Subscript) and is_req(r.value):
+                if isinstance(r, ast.Subscript) and isinstance(r.ctx, ast.Load) and is_hdr(r.value):
                     yield r, r.slice
-                elif isinstance(r, ast.Call) and r.args and isinstance(r.func, ast.Attribute) and r.func.attr == "get" and is_req(r.func.value):
+                elif isinstance(r, ast.Call) and r.args and isinstance(r.func, ast.Attribute) and r.func.attr in ("get", "getlist") and is_hdr(r.func.value):
                     yield r, r.args[0]
 
         def guard(test, var):  # names a guard keeps with `var in COLL` (a `not in` drops them)
@@ -1129,14 +1160,27 @@ def r7_identity(c: Ctx):
 
         flagged = set()
 
-        def flag(r):
+        def flag(r, msg="the Gateway forwards a client-supplied identity header: it sets x-user-* and x-channel-id from the token"):
             if r.lineno not in flagged:
                 flagged.add(r.lineno)
-                c.add("R7-identity", p, r.lineno, "the Gateway forwards a client-supplied identity header: it sets x-user-* and x-channel-id from the token")
+                c.add("R7-identity", p, r.lineno, msg)
 
         for r, k in read_keys(tree):
-            if isinstance(k, ast.Constant) and isinstance(k.value, str) and ident({k.value.lower()}):
+            if id(r) not in exempt and ident(strings(k)):
                 flag(r)
+        for n in ast.walk(tree):  # an upstream x-user-* / x-channel-id value taken from any client header, not from the token
+            pairs = [(t.slice, n.value) for t in n.targets if isinstance(t, ast.Subscript)] if isinstance(n, ast.Assign) else \
+                [(k, v) for k, v in zip(n.keys, n.values) if k] if isinstance(n, ast.Dict) else [tuple(n.elts)] if isinstance(n, ast.Tuple) and len(n.elts) == 2 else []
+            if any(ident(strings(k)) and any(is_hdr(x) or isinstance(x, ast.Name) and x.id in tainted for x in ast.walk(v)) for k, v in pairs):
+                flag(n)
+        for n in ast.walk(tree):  # wholesale copies of the client headers
+            bad = isinstance(n, ast.Attribute) and is_hdr(n.value) and n.attr in ("items", "keys", "values", "raw", "multi_items", "copy", "mutablecopy") \
+                or isinstance(n, ast.Call) and (any(k.arg in ("headers", None) and is_hdr(k.value) for k in n.keywords)
+                                                or any(is_hdr(a.value if isinstance(a, ast.Starred) else a) for a in n.args) and (isinstance(n.func, ast.Name) and n.func.id in ("dict", "list", "tuple", "set", "Headers", "MutableHeaders")
+                                                                                                                                   or any(isinstance(a, ast.Starred) for a in n.args))) \
+                or isinstance(n, ast.Dict) and any(k is None and is_hdr(v) for k, v in zip(n.keys, n.values))
+            if bad:
+                flag(n, "gateway forwards client headers wholesale")
         for n in ast.walk(tree):
             if isinstance(n, ast.For):
                 scopes = [(n.target, n.iter, [], n)]
@@ -1145,11 +1189,20 @@ def r7_identity(c: Ctx):
             else:
                 continue
             for tgt, it, ifs, body in scopes:
+                tgt = tgt.elts[0] if isinstance(tgt, ast.Tuple) and tgt.elts else tgt  # `for k, v in headers.items()`: k is the name
                 if not isinstance(tgt, ast.Name):
                     continue
-                guarded = [(i, body) for i in ifs] + [(i.test, i) for i in ast.walk(body) if isinstance(i, ast.If)]
+                conds = [(i, False) for i in ifs] + [(i.test, isinstance(i.body[0], ast.Continue)) for i in ast.walk(body) if isinstance(i, ast.If)]
+                # iterating the client headers is a whitelist only if the loop variable is tested `in` a collection, or `not in` a deny list of identity names
+                if is_hdr(it.func.value if isinstance(it, ast.Call) and isinstance(it.func, ast.Attribute) else it) and not any(
+                        isinstance(t, ast.Compare) and isinstance(t.left, ast.Name) and t.left.id == tgt.id and any(
+                            isinstance(o, ast.In) and (not ident(strings(cmp)) or skip) or isinstance(o, ast.NotIn) and ident(strings(cmp))
+                            for o, cmp in zip(t.ops, t.comparators))
+                        for test, skip in conds for t in ast.walk(test)):
+                    flag(n, "gateway forwards client headers wholesale")
+                guarded = [(i, body) for i in ifs] + [(i.test, ast.Module(i.body, [])) for i in ast.walk(body) if isinstance(i, ast.If)]  # an `elif` sits in orelse: not guarded
                 for r, k in read_keys(body):
-                    if isinstance(k, ast.Name) and k.id == tgt.id and (
+                    if isinstance(k, ast.Name) and k.id == tgt.id and id(r) not in exempt and (
                             ident(strings(it)) or any(ident(guard(t, tgt.id)) and any(r is q for q, _ in read_keys(sc)) for t, sc in guarded)):
                         flag(r)
 
