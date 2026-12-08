@@ -62,7 +62,11 @@ def sync_catalog_db(
     removed: list[dict] = []
 
     for row in list(db.query(Video).all()):
-        if row.id in valid or row.source == "upload":
+        if row.source == "upload":
+            # Envois d'avant HLS : seul HLS est servi, et "mp4" ferait échouer toute la liste.
+            row.stream_modes = json.dumps(stream_modes_for(row.id))
+            continue
+        if row.id in valid:
             continue
         removed.append(
             {"video_id": row.id, "channel_id": row.channel_id, "title": row.title}

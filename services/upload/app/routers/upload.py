@@ -26,8 +26,13 @@ async def process_upload(video_id: str, payload: dict) -> None:
             source = directory / f"{video_id}.upload"
             payload["qualities"] = await asyncio.to_thread(transcode, source, directory, video_id)
             await messaging.publish_event("video.uploaded", payload)
-        except Exception:
-            logger.exception("traitement de la vidéo %s échoué, fichiers supprimés", video_id)
+        except Exception as exc:
+            stderr = getattr(exc, "stderr", None) or b""
+            logger.exception(
+                "traitement de la vidéo %s échoué, fichiers supprimés : %s",
+                video_id,
+                stderr.decode(errors="replace")[-2000:] if isinstance(stderr, bytes) else stderr,
+            )
             await asyncio.to_thread(delete_video_file, directory, video_id)
 
 

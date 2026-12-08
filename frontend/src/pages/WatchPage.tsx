@@ -31,6 +31,9 @@ export function WatchPage() {
 
   useEffect(() => {
     if (!videoId) return
+    // Unmount the previous video (and destroy its Hls instance) as soon as the URL changes.
+    setVideo(null)
+    setError(null)
     api
       .video(videoId)
       .then((loaded) => {
