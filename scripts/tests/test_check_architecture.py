@@ -340,6 +340,25 @@ def test_r4_db_host_belongs_to_its_service(tmp_path):
     )
 
 
+def test_r4_network_policy_is_not_a_consumer(tmp_path):
+    db = "kind: {k}\nmetadata:\n  name: {n}\nspec:\n  env:\n    - name: AUTH_DATABASE_URL\n"
+    bad_and_good(
+        tmp_path, "R4-one-owner",
+        {"k8s/apps/auth.yaml": db.format(k="Deployment", n="auth"), "k8s/data/auth-db-netpol.yaml": db.format(k="Deployment", n="db-only-from-auth")},
+        {"k8s/apps/auth.yaml": db.format(k="Deployment", n="auth"), "k8s/data/auth-db-netpol.yaml": db.format(k="NetworkPolicy", n="db-only-from-auth")},
+    )
+
+
+def test_r4_code_reads_another_services_database_url(tmp_path):
+    src = "import os\nurl = os.environ['{v}']\n"
+    bad_and_good(
+        tmp_path, "R4-one-owner",
+        {"services/catalog/app/r.py": src.format(v="AUTH_DATABASE_URL")},
+        {"services/catalog/app/r.py": src.format(v="CATALOG_DATABASE_URL"),
+         "services/upload/app/r.py": src.format(v="MEDIA_DATABASE_URL")},
+    )
+
+
 def test_r4_pvc_second_workload_in_one_file(tmp_path):
     wl = "---\nkind: Deployment\nmetadata:\n  name: {n}\nspec:\n  volumes:\n    - persistentVolumeClaim:\n        claimName: media-videos\n"
     bad_and_good(

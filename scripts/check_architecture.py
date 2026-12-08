@@ -201,6 +201,8 @@ def r4_one_owner(c: Ctx):
     for p, doc, base in k8s_docs(c, roots=("k8s",)):
         if "/config/" in "/" + p.relative_to(c.root).as_posix() or p.name.startswith("kustomization"):
             continue
+        if re.search(r"^kind:\s*NetworkPolicy\b", doc, re.M):  # selects a DB pod, does not consume it
+            continue
         owner = re.sub(r"-db$", "", doc_name(doc) or p.stem)
         for i, line in enumerate(doc.splitlines()):
             code = nocomment(line)
@@ -214,6 +216,16 @@ def r4_one_owner(c: Ctx):
         (first, (fp, fl)), *rest = sorted(by.items(), key=lambda kv: (kv[1][0].as_posix(), kv[1][1]))
         for owner, (p, ln) in rest:
             c.add("R4-one-owner", p, ln, f"{tok} also used by {first} ({fp.relative_to(c.root)}:{fl})")
+    prefixes = {"AUTH", "CATALOG", "GATEWAY", "UPLOAD", "MEDIA"}
+    own = {"upload": {"UPLOAD", "MEDIA"}}  # upload owns the media database
+    for p in c.files(*APP_DIRS, skip_tests=True):
+        svc = c.service_of(p)
+        tree = c.py_ast(p)
+        for n in ast.walk(tree) if tree else ():
+            if isinstance(n, ast.Constant) and isinstance(n.value, str):
+                for m in re.finditer(r"\b([A-Z]+)_DATABASE_URL\b", n.value):
+                    if m.group(1) in prefixes - own.get(svc, {svc.upper()}):
+                        c.add("R4-one-owner", p, n.lineno, f"{svc} reads {m.group(0)}, owned by another service")
     vols: dict[str, tuple[str, Path]] = {}
     for p in c.files("services/*/docker-compose*.yml"):
         svc = c.service_of(p)

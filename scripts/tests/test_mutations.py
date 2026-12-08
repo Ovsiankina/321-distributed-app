@@ -49,6 +49,8 @@ MUTATIONS = {
    "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: thumbnailer\nspec:\n  template:\n    spec:\n      volumes:\n        - name: videos\n          persistentVolumeClaim:\n            claimName: media-videos\n"),
  "R4 compose: catalog mounts the media volume by name": sub("services/catalog/docker-compose.yml", "volumes:\n  catalog-mariadb-data:",
    "volumes:\n  media-videos:\n    name: upload_media-videos\n  catalog-mariadb-data:"),
+ "R4 code: catalog code queries Auth's database": add("services/catalog/app/reporting.py",
+   "import os\n\nfrom sqlalchemy import create_engine, text\n\n\ndef favorites_count():\n    engine = create_engine(os.environ['AUTH_DATABASE_URL'])\n    with engine.connect() as c:\n        return c.execute(text('select count(*) from favorites')).scalar()\n"),
  "R6: v1 route back in the Gateway": add("services/gateway/app/routers/fallback.py",
    "\n\n@router.get(\"/api/catalog/videos\")\ndef v1_again():\n    return {}\n"),
  "R6: service declares v2 with a split prefix": add("services/catalog/app/routers/catalog.py",
