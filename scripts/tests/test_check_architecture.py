@@ -366,6 +366,26 @@ def test_r1_client_module_specifier_and_test_files_are_not_flagged(tmp_path):
     assert check(tmp_path / "bt", "R1-client", {**ok, "frontend/src/a.test.ts": "fetch('/api/catalog/videos')"})
 
 
+def test_r1_client_legit_origins_and_module_specifiers(tmp_path):
+    ok = {"frontend/vite.config.ts": VITE_OK}
+    legit = [
+        "export const Footer = () => <a href=\"https://github.com/x\"><img src=\"/github.svg\" alt=\"\" /></a>\n",
+        "// see https://developer.mozilla.org/en-US/docs/Web/API/fetch\nexport const x = 1\n",
+        "export const live = () => new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/v2/live`)\n",
+        "export const live = () => new WebSocket(`wss://${location.host}/api/v2/live`)\n",
+        "export const u = (p: string) => fetch(`${location.origin}/api/v2/${p}`)\n",
+        "export const u = (p: string) => fetch(location.protocol + '//' + location.host + '/api/v2/' + p)\n",
+        "import '../api/videos'\nexport * from '../api/videos'\nexport const l = () => import('../api/videos')\n",
+        "import {\n  get,\n} from '../api/videos'\nexport const z = [get]\n",
+    ]
+    for i, text in enumerate(legit):
+        assert check(tmp_path / f"g{i}", "R1-client", {**ok, "frontend/src/a.ts": text}) == [], text
+    test = "import { vi } from 'vitest'\nvi.mock('../api/videos')\nvi.stubGlobal('location', new URL('http://localhost/'))\n"
+    assert check(tmp_path / "t", "R1-client", {**ok, "frontend/src/test/setup.test.ts": test}) == []
+    css = "@import url('https://fonts.googleapis.com/css2?family=Inter&display=swap');\n"
+    assert check(tmp_path / "css", "R1-client", {**ok, "frontend/src/index.css": css}) == []
+
+
 def test_r1_client_nginx_proxy_pass(tmp_path):
     conf = "server {{\n  location /x/ {{ proxy_pass {t}; }}\n}}\n"
     bad_and_good(
