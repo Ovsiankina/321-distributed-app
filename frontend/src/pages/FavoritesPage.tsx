@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { VideoGrid } from '../components/VideoGrid'
 import { api } from '../lib/api'
-import type { Video } from '../lib/types'
+import type { FavoriteRef } from '../lib/types'
 
 export function FavoritesPage() {
   const { user, ready } = useAuth()
-  const [videos, setVideos] = useState<Video[] | null>(null)
+  const [videos, setVideos] = useState<FavoriteRef[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -26,7 +25,14 @@ export function FavoritesPage() {
       <h1>Favoris</h1>
       {error ? <p className="error">{error}</p> : null}
       {videos?.length === 0 ? <p className="muted">Aucun favori pour le moment.</p> : null}
-      {videos ? <VideoGrid videos={videos} /> : null}
+      <ul>
+        {videos?.map((video) => (
+          <li key={video.id}>
+            <Link to={`/watch/${encodeURIComponent(video.id)}`}>{video.title}</Link>{' '}
+            <span className="muted">({video.channel_id})</span>
+          </li>
+        ))}
+      </ul>
     </>
   )
 }

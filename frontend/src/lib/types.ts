@@ -16,3 +16,10 @@ export interface User {
   id: number
   email: string
 }
+
+// v2 favorites carry only what the Auth service knows; details come from the catalogue.
+export interface FavoriteRef {
+  id: string
+  title: string
+  channel_id: string
+}

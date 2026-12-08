@@ -32,20 +32,14 @@ function AccountIcon() {
 }
 
 export function TopBar() {
-  const { user, ready, logout } = useAuth()
+  const { user, ready, isCreator, logout } = useAuth()
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
-  const [toast, setToast] = useState<string | null>(null)
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const q = query.trim()
     if (q) navigate(`/search?q=${encodeURIComponent(q)}`)
-  }
-
-  function handleUpload() {
-    setToast("L'upload n'est pas encore disponible (stub).")
-    window.setTimeout(() => setToast(null), 2800)
   }
 
   return (
@@ -69,9 +63,11 @@ export function TopBar() {
           </button>
         </form>
         <nav className="top-bar-actions">
-          <button type="button" className="top-bar-icon-link" aria-label="Upload" title="Upload" onClick={handleUpload}>
-            <UploadIcon />
-          </button>
+          {isCreator ? (
+            <Link to="/upload" className="top-bar-icon-link" aria-label="Upload" title="Upload">
+              <UploadIcon />
+            </Link>
+          ) : null}
           {user ? (
             <>
               <Link to="/favorites" className="top-bar-text-link">
@@ -89,8 +85,6 @@ export function TopBar() {
           ) : null}
         </nav>
       </header>
-      {/* Outside the header: its backdrop-filter would make it the toast's containing block. */}
-      {toast ? <div className="top-bar-toast">{toast}</div> : null}
     </>
   )
 }

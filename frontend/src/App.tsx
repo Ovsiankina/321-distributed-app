@@ -5,6 +5,7 @@ import { LandingPage } from './pages/LandingPage'
 import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
 import { SearchPage } from './pages/SearchPage'
+import { UploadPage } from './pages/UploadPage'
 import { WatchPage } from './pages/WatchPage'
 
 function App() {
@@ -19,7 +20,8 @@ function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/favorites" element={<FavoritesPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="/upload" element={<UploadPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
     </>
