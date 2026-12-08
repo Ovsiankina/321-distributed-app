@@ -1253,8 +1253,9 @@ La cible n'est volontairement pas parfaite. Ces points sont connus et assumés :
   `video.removed`. Le dossier HLS d'une vidéo retirée du catalogue reste dans le
   Stockage vidéo. Média pourra s'y abonner plus tard, avec sa propre queue,
   sans toucher au Catalog (mode Topic).
-- **Réencodage dans le processus de Média, sans file de tâches** : un pod
-  arrêté pendant le traitement laisse la source et un dossier partiel, et la
+- **Réencodage dans le processus de Média, sans file de tâches** : un arrêt
+  normal du pod attend le réencodage en cours (`terminationGracePeriodSeconds`
+  de 3600 s), mais un pod tué (crash, nœud perdu) laisse la source et un dossier partiel, et la
   vidéo n'est jamais annoncée ; le créateur la renvoie, sans route d'état pour
   le savoir. Ces restes ne sont pas nettoyés au démarrage (un autre réplica
   peut écrire).

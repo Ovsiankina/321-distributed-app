@@ -34,6 +34,8 @@ spec:
         app.kubernetes.io/name: media
         app.kubernetes.io/part-of: stream321
     spec:
+      # 3600 s = UPLOAD_TRANSCODE_TIMEOUT_SECONDS par défaut : un réencodage en cours finit avant le SIGKILL.
+      terminationGracePeriodSeconds: 3600
       containers:
         - name: media
           image: stream321/media:dev
