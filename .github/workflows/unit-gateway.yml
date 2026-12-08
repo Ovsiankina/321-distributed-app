@@ -1,0 +1,26 @@
+name: Tests unitaires gateway
+
+on:
+  pull_request:
+    paths:
+      - "services/gateway/**"
+      - "docs/api/gateway.openapi.yaml"
+      - ".github/workflows/unit-gateway.yml"
+  workflow_dispatch:
+
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installer les dépendances
+        run: python -m pip install -r services/gateway/requirements.txt
+
+      - name: pytest
+        working-directory: services/gateway
+        run: pytest
