@@ -377,6 +377,9 @@ def test_r1_client_legit_origins_and_module_specifiers(tmp_path):
         "export const u = (p: string) => fetch(location.protocol + '//' + location.host + '/api/v2/' + p)\n",
         "import '../api/videos'\nexport * from '../api/videos'\nexport const l = () => import('../api/videos')\n",
         "import {\n  get,\n} from '../api/videos'\nexport const z = [get]\n",
+        "export const shareLink = (id: string) => `${window.location.protocol}//${window.location.host}/watch/${id}`\n",
+        "// en dev, Vite sert http://localhost:5173 et relaie vers la Gateway\n/* ancien: http://localhost:8000\n   http://localhost:8002 */\nexport const x = 1\n",
+        "export const p = (s: string) => s.replace('//', '/')\nexport const u = 'see https://example.org/a' // http://localhost:8002\n",
     ]
     for i, text in enumerate(legit):
         assert check(tmp_path / f"g{i}", "R1-client", {**ok, "frontend/src/a.ts": text}) == [], text
@@ -384,6 +387,17 @@ def test_r1_client_legit_origins_and_module_specifiers(tmp_path):
     assert check(tmp_path / "t", "R1-client", {**ok, "frontend/src/test/setup.test.ts": test}) == []
     css = "@import url('https://fonts.googleapis.com/css2?family=Inter&display=swap');\n"
     assert check(tmp_path / "css", "R1-client", {**ok, "frontend/src/index.css": css}) == []
+
+
+def test_r1_client_origin_in_property_or_new_url(tmp_path):
+    ok = {"frontend/vite.config.ts": VITE_OK}
+    bad = [
+        "const cfg = { origin: 'https://stream.example.org' }\nexport const d = (id: string) => fetch(`${cfg.origin}/api/v2/stream/${id}`)\n",
+        "export const d = (id: string) => {\n  const u = new URL(`/api/v2/stream/${id}`, 'https://stream.example.org')\n  return fetch(u)\n}\n",
+        "/* c */ const ORIGIN = 'https://stream.example.org' // x\nexport const d = () => fetch(ORIGIN + '/api/v2/x')\n",
+    ]
+    for i, text in enumerate(bad):
+        assert check(tmp_path / f"b{i}", "R1-client", {**ok, "frontend/src/a.ts": text}), text
 
 
 def test_r1_client_nginx_proxy_pass(tmp_path):

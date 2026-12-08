@@ -97,33 +97,70 @@ def nocomment(line: str) -> str:
 _R1_SINK = r"""\b(?:fetch|EventSource|WebSocket|loadSource|axios\.?\w*)\(|\bsrc\s*=\s*\{?|\.open\(\s*['"`]\w+['"`]\s*,"""
 
 
+def _strip_comments(text: str, line_comments: bool) -> str:
+    """Blank out `/* */` (and `//`) comments, keeping strings and line numbers."""
+    out, i, q = [], 0, None
+    while i < len(text):
+        two, ch = text[i : i + 2], text[i]
+        if q:
+            out.append(ch)
+            if ch == "\\" and i + 1 < len(text):
+                out.append(text[i + 1])
+                i += 1
+            elif ch == q or (ch == "\n" and q != "`"):
+                q = None
+        elif two == "/*":
+            j = text.find("*/", i + 2)
+            j = len(text) if j < 0 else j + 2
+            out.append(re.sub(r"[^\n]", "", text[i:j]))
+            i = j - 1
+        elif two == "//" and line_comments:
+            while i < len(text) and text[i] != "\n":
+                i += 1
+            continue
+        else:
+            q = ch if ch in "'\"`" else None
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def r1_client(c: Ctx):
     for p in c.files("frontend/src/**/*"):
         if p.suffix not in {".ts", ".tsx", ".js", ".jsx", ".vue", ".html", ".css"}:
             continue
-        for i, line in c.lines(p):
+        # shortcut: `//` is only a comment in script files; html/css keep it (unquoted `url(https://x)`)
+        code = _strip_comments(p.read_text(errors="replace"), p.suffix in {".ts", ".tsx", ".js", ".jsx"}).split("\n")
+        is_test = bool(re.search(r"\.(test|spec)\.|/(test|tests|__tests__)/", p.as_posix()))
+        for i, line in enumerate(code, 1):
             # a module specifier (`from '../api/x'`, `import('./x')`) is not a call
             line = re.sub(r"""\b(from\s+|import\s*\(?\s*|require\(\s*|vi\.\w+\(\s*)(['"])[^'"]*\2""", "", line)
             if re.search(r"(?<!\w)/api/(?!v2(?![\w-]))|://[^\s'\"`/]+/api/(?!v2(?![\w-]))", line):
                 c.add("R1-client", p, i, "SPA calls a non-/api/v2 path")
             if re.search(r"""['"`]//[\w$-]""", line) or re.search(r":800[0-3]\b", line) or re.search(
                 # a bare scheme or `}//` followed by a host that is not location.host: the origin is built in code
-                r"""['"`](?:(?:https?|wss?):)?//['"`]\s*\+(?!\s*location\.host)|\}//\$\{(?!location\.host)""", line
-            ) or any(
+                r"""['"`](?:(?:https?|wss?):)?//['"`]\s*\+(?!\s*(?:window\.)?location\.host)|\}//\$\{(?!(?:window\.)?location\.host)""", line
+            ) or (not is_test and re.search(
+                # `new URL(path, 'https://origin')` builds an absolute origin
+                r"""\bnew\s+URL\([^()]*(?:\([^()]*\))*[^()]*,\s*['"`](?:https?|wss?)://""", line
+            )) or any(
                 # shortcut: a link kept in a variable is allowed; a loaded one is caught by loader or host; vitest files may name localhost
-                not m.group(1).startswith(("www.w3.org/", "${location.")) and (
+                not m.group(1).startswith(("www.w3.org/", "${location.", "${window.location.")) and (
                     re.search(_R1_SINK + r"\s*['\"`]$", line[: m.start()])
                     or m.group(1).startswith("${")
-                    or re.match(r"(localhost|127\.0\.0\.1)" if not re.search(r"\.(test|spec)\.|/(test|tests|__tests__)/", p.as_posix()) else r"(auth|catalog|gateway|media|upload|rabbitmq)\b", m.group(1))
+                    or re.match(r"(localhost|127\.0\.0\.1)" if not is_test else r"(auth|catalog|gateway|media|upload|rabbitmq)\b", m.group(1))
                     or re.match(r"(auth|catalog|gateway|media|upload|rabbitmq)\b", m.group(1))
                 )
                 for m in re.finditer(r"(?:https?|wss?)://([^\s'\"`)]+)", line)
             ):
                 c.add("R1-client", p, i, "SPA names an absolute URL or a service port, only /api/v2 is allowed")
         # an absolute origin kept in a const (or a name derived from it) is flagged when it reaches a sink anywhere in the file
-        lines = list(c.lines(p))
+        lines = list(enumerate(code, 1))
         for i, line in lines:
-            m = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)(?:\s*:[^=]+)?\s*=\s*['\"`](?:(?:https?|wss?):)?//", line)
+            # `const NAME = '//origin'` or an object property `{ name: 'https://origin' }`
+            m = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)(?:\s*:[^=]+)?\s*=\s*['\"`](?:(?:https?|wss?):)?//", line) or re.search(
+                r"(\w+)\s*:\s*['\"`](?:(?:https?|wss?):)?//", line
+            )
             if not m:
                 continue
             names = {m.group(1)}
