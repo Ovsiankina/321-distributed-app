@@ -158,7 +158,22 @@ def k8s_units(c: Ctx):
             off += part.count("\n")
 
 
+def backend_names(unit: str):
+    """(offset, name) of every `service:` backend, in block or flow style and in any key order."""
+    unit = "\n".join(nocomment(x) for x in unit.splitlines())
+    for m in re.finditer(r"service:[ \t]*(\{.*?\}\s*\}?|\n(?:[ \t]+.*(?:\n|$))*)", unit):
+        body = re.sub(r"port:\s*\{[^{}]*\}", "", m.group(1))  # a port may carry its own `name:`
+        body = re.sub(r"^([ \t]*)port:[ \t]*\n(?:\1[ \t]+.*\n?)*", "", body, flags=re.M)
+        for n in re.finditer(r"(?<![\w-])name:\s*[\"']?([\w.-]+)", body):
+            yield m.start(), n.group(1)
+
+
 def r1_ingress(c: Ctx):
+    for p, unit, base in k8s_units(c):  # Ingress documents and kustomize patches targeting an Ingress
+        if re.search(r"^\s*kind:\s*Ingress\b", unit, re.M):
+            for off, svc in backend_names(unit):
+                if svc not in ("gateway", "spa"):
+                    c.add("R1-ingress", p, base + unit[:off].count("\n"), f"Ingress backend {svc}, only gateway and spa are allowed")
     for p, unit, base in k8s_units(c):
         if re.search(r"^kind:\s*Cluster\b", unit, re.M):  # kind-config.yaml maps host ports on purpose
             continue
@@ -180,10 +195,6 @@ def r1_ingress(c: Ctx):
                 if t.group(1) == "NodePort" or name != "traefik":
                     c.add("R1-ingress", p, ln, f"Service {name} is {t.group(1)}")
         elif kind.group(1) == "Ingress":
-            d = re.search(r"defaultBackend:.*?service:\s*\n\s*name:\s*(\S+)", doc, re.S)
-            if d and d.group(1) not in ("gateway", "spa"):
-                ln = base + doc[: d.start()].count("\n")
-                c.add("R1-ingress", p, ln, f"defaultBackend routed to {d.group(1)}, only gateway and spa are allowed")
             for m in re.finditer(r"path:\s*(/\S*)(.*?)(?=\n\s*-\s*(?:path:|host:)|\Z)", doc, re.S):
                 svc = re.search(r"service:\s*\n\s*name:\s*(\S+)", m.group(2))
                 if not svc or svc.group(1) not in ("gateway", "spa"):
@@ -572,21 +583,34 @@ def no_new_service(c: Ctx):
             c.add("NO-NEW-SERVICE", p, base, f"{kind.group(1)} {name} is not an allowed workload")
         elif kind and name in WORKLOADS:
             # shortcut: list items found by indentation, no YAML parser; flow-style `containers: [...]` is missed.
-            ind = None
-            for n, line in enumerate(doc.splitlines()):
+            ind = item = key = None
+            for n, line in enumerate(nocomment(x) for x in doc.splitlines()):
                 m = re.match(r"^(\s*)(?:initContainers|containers):\s*$", line)
                 if m:
                     ind, item = len(m.group(1)), None
                     continue
-                m = re.match(r"^(\s*)(- )?(?:name:\s*(\S+))?", line)
+                m = re.match(r"^(\s*)(- )?(.*)", line)
                 if ind is None or not line.strip():
                     continue
                 if len(m.group(1)) < ind or (len(m.group(1)) == ind and not m.group(2)):
                     ind = None
                     continue
-                item = len(m.group(1)) if item is None and m.group(2) else item
-                if m.group(2) and m.group(3) and len(m.group(1)) == item and m.group(3) not in WORKLOADS[name]:
-                    c.add("NO-NEW-SERVICE", p, base + n, f"container {m.group(3)} is not allowed in {name}")
+                if m.group(2) and item is None:
+                    item = len(m.group(1))
+                if m.group(2) and len(m.group(1)) == item:
+                    key = item + 2  # column of the item's keys, whatever their order
+                elif len(m.group(1)) != key:
+                    continue
+                nm = re.match(r"name:\s*(\S+)", m.group(3))
+                if nm and nm.group(1) not in WORKLOADS[name]:
+                    c.add("NO-NEW-SERVICE", p, base + n, f"container {nm.group(1)} is not allowed in {name}")
+    for p, unit, base in k8s_units(c):  # a kustomize patch that adds a container
+        tgt = re.search(r"kind:\s*(?:Deployment|StatefulSet|DaemonSet)\s+name:\s*(\S+)", unit)
+        if p.name.startswith("kustomization") and tgt and re.search(r"containers(?:/-)?\s*$|^\s*containers:", unit, re.M | re.I):
+            text = "\n".join(nocomment(x) for x in unit.splitlines())
+            for m in re.finditer(r"^\s*(?:- )?name:\s*(\S+)", text[text.index("patch:"):], re.M):
+                if m.group(1) not in WORKLOADS.get(tgt.group(1), ()):
+                    c.add("NO-NEW-SERVICE", p, base, f"patch adds container {m.group(1)} to {tgt.group(1)}")
 
 
 def r5_no_video_on_bus(c: Ctx):
