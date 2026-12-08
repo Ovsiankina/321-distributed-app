@@ -577,7 +577,7 @@ def r6_v2_in_gateway(c: Ctx):
     for svc, S in services(c).items():
         if svc == "gateway":
             for path, m, p, ln, *_ in S.routes:
-                if not (path.startswith("/api/v2") or path in ("/health", "/metrics", "/api/{}")):
+                if not (path.startswith("/api/v2") or path in ("/health", "/metrics", "/api/{}", "/api/{**}")):
                     c.add("R6-v2-in-gateway", p, ln, f"gateway route {m.upper()} {path} is outside /api/v2, /health and /metrics")
             continue
         out = lambda p, ln, msg: c.add("R6-v2-in-gateway", p, ln, msg)
@@ -652,7 +652,8 @@ def r8_no_shared_code(c: Ctx):
 
 
 def norm(path: str):
-    return re.sub(r"\{[^}]*\}", "{}", path)
+    """Path parameters become `{}`; a `{x:path}` converter, the only one that spans several segments, becomes `{**}`."""
+    return re.sub(r"\{[^}]*\}", lambda m: "{**}" if m.group().endswith(":path}") else "{}", path)
 
 
 class Svc:
@@ -724,7 +725,7 @@ class Svc:
         key = self.rkey(mn, base.id)
         for full in self.full(key):
             for me in methods:
-                self.routes.append((norm(full + path), me, self.mods[mn]["path"], d.lineno, handler, [*self.deps(key), *deps]))
+                self.routes.append((norm(full + path), me, self.mods[mn]["path"], d.lineno, handler, [*self.deps(key), *deps], key))
 
     def function(self, mn, name):
         """The def called `name`, from `mn` first, else any module of the service; an empty one when unknown."""
@@ -826,8 +827,8 @@ def _truth(t, env=None):
     """Constant truth value of a test, None when unknown. env: parameter name -> truth value, bound by the caller."""
     if isinstance(t, ast.Constant):
         return bool(t.value)
-    if isinstance(t, ast.Name):
-        return (env or {}).get(t.id)
+    if isinstance(t, (ast.Name, ast.Attribute)):  # `NEEDS_JWT`, or `config.NEEDS_JWT` (a module constant of the Gateway)
+        return (env or {}).get(_name(t))
     if isinstance(t, ast.UnaryOp) and isinstance(t.op, ast.Not):
         v = _truth(t.operand, env)
         return None if v is None else not v
@@ -845,27 +846,41 @@ def _name(n):
     return getattr(n, "id", None) or getattr(n, "attr", None)
 
 
-def _error_helper(f) -> bool:
-    # shortcut: a plain def (no await inside) that raises, returns a *Response or sets a status_code is an error builder; an async one is a forward.
+def _error_helper(f, helpers=None, seen=()) -> bool:
+    # shortcut: a plain def (no await inside) that raises, returns a *Response, sets a status_code or calls another error helper is an error builder; an async one is a forward.
     return isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and not any(isinstance(x, ast.Await) for x in ast.walk(f)) and any(
         isinstance(x, ast.Raise) or isinstance(x, ast.Call) and (
-            (_name(x.func) or "").endswith("Response") or any(k.arg == "status_code" and not (isinstance(k.value, ast.Constant) and k.value.value < 400) for k in x.keywords))
+            (_name(x.func) or "").endswith("Response") or any(k.arg == "status_code" and not (isinstance(k.value, ast.Constant) and k.value.value < 400) for k in x.keywords)
+            or (h := (helpers or {}).get(_name(x.func))) is not f and h not in seen and _error_helper(h, helpers, (*seen, f)))
         for x in ast.walk(f))
 
 
+def _exits(body, helpers, seen=(), raising=False) -> bool:
+    """Every path of `body` ends in an error: a raise, a call to a helper that always raises, or (unless `raising`) a returned error response
+    or error helper. An `if` ends only when both branches do, so a conditional re-raise falls through."""
+    for x in body:
+        v = getattr(x, "value", None)
+        v = v.value if isinstance(v, ast.Await) else v
+        if isinstance(x, ast.Raise):
+            return True
+        if isinstance(x, ast.Return):
+            return not raising and v is not None and (not isinstance(v, ast.Call) or (_name(v.func) or "").endswith("Response") or any(
+                k.arg == "status_code" for k in v.keywords) or _error_helper(helpers.get(_name(v.func)), helpers))
+        f = helpers.get(_name(v.func)) if isinstance(x, ast.Expr) and isinstance(v, ast.Call) else None
+        if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f not in seen and _exits(f.body, helpers, (*seen, f), True):
+            return True
+        if isinstance(x, ast.If) and _exits(x.body, helpers, seen, raising) and _exits(x.orelse, helpers, seen, raising):
+            return True
+        if isinstance(x, (ast.With, ast.AsyncWith)) and _exits(x.body, helpers, seen, raising):
+            return True
+    return False
+
+
 def _swallows(h, helpers=None) -> bool:
-    """An except clause that catches HTTPException and neither raises nor returns an error response (a returned forward is no error;
-    a returned error helper, looked up in `helpers`, is)."""
+    """An except clause that catches HTTPException and does not end, on every path, in a raise or an error response (a returned forward is no
+    error; a returned or called error helper, looked up in `helpers`, is)."""
     t = h.type
-    if not (t is None or {_name(e) for e in (t.elts if isinstance(t, ast.Tuple) else [t])} & _CATCH):
-        return False
-    for x in ast.walk(h):
-        v = x.value.value if isinstance(x, ast.Return) and isinstance(x.value, ast.Await) else getattr(x, "value", None)
-        if isinstance(x, ast.Raise) or isinstance(x, ast.Return) and v is not None and (
-                not isinstance(v, ast.Call) or (_name(v.func) or "").endswith("Response") or any(k.arg == "status_code" for k in v.keywords)
-                or _error_helper((helpers or {}).get(_name(v.func)))):
-            return False
-    return True
+    return (t is None or bool({_name(e) for e in (t.elts if isinstance(t, ast.Tuple) else [t])} & _CATCH)) and not _exits(h.body, helpers or {})
 
 
 def _trim(stmts):
@@ -887,11 +902,11 @@ def _live(n, env=None, helpers=None):
         t = _truth(n.test, env)
         body, orelse = (_trim([x] if isinstance(x, ast.AST) else x) for x in (n.body, n.orelse))
         return [n.test, *([] if t is False else body), *([] if t is True else orelse)]
-    if isinstance(n, ast.BoolOp):  # `flag and require_jwt(r)`: operands after a constant short-circuit never run
+    if isinstance(n, ast.BoolOp):  # `flag and require_jwt(r)`: operands after a short-circuit or an unknown operand do not surely run
         out = []
         for v in n.values:
             out.append(v)
-            if _truth(v, env) is isinstance(n.op, ast.Or):
+            if _truth(v, env) is not isinstance(n.op, ast.And):  # a later operand runs only if this one is known to let it
                 break
         return out
     if isinstance(n, ast.Try):
@@ -941,27 +956,45 @@ def _bind(h, call, env):
 def checks_jwt(fn, helpers=None, deps=(), seen=(), env=None) -> bool:
     # helpers: name -> gateway function or class, or Annotated alias holding a Depends. A call to a helper is followed with its arguments
     # bound (env), so a flag parameter of any name that gates require_jwt must be true; an unknown function is assumed to ignore the JWT.
+    # A check behind a condition that is not constant (`if "authorization" in request.headers`) is optional auth: it counts only when the
+    # other branch ends in an error too.
     helpers, a = helpers or {}, fn.args
-    # module constants (`NEEDS_JWT = False`) are truth values too, unless a parameter of this name shadows them
+    # module constants (`NEEDS_JWT = False`) and locals assigned once to a constant are truth values too, unless a parameter shadows them
     params = {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs]}
     env = {**{k: t for k, v in helpers.items() if k not in params and isinstance(v, ast.expr) and (t := _truth(v)) is not None}, **(env or {})}
+    sets = {}
+    for x in ast.walk(fn):
+        for t in x.targets if isinstance(x, ast.Assign) else [x.target] if isinstance(x, (ast.AugAssign, ast.AnnAssign, ast.NamedExpr, ast.For)) else []:
+            for y in ast.walk(t):
+                if isinstance(y, ast.Name):
+                    sets.setdefault(y.id, []).append(x.value if isinstance(x, ast.Assign) and t is x.targets[0] else None)
+    env.update({k: t for k, (v,) in ((k, v) for k, v in sets.items() if len(v) == 1) if k not in params and v is not None and (t := _truth(v, env)) is not None})
     sig = [*deps, *fn.decorator_list, *(x.annotation for x in [*a.posonlyargs, *a.args, *a.kwonlyargs] if x.annotation), *a.defaults, *(d for d in a.kw_defaults if d)]
     if any(_jwt_dep(x, helpers, (*seen, fn)) for x in sig):
         return True
     nested = {f.name: f for f in ast.walk(fn) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f is not fn}
-    stack = _trim(fn.body)
-    while stack:
-        n = stack.pop()
-        if isinstance(n, ast.Call):
-            name = _name(n.func)
-            if name == "require_jwt":
-                return True
-            h = nested.get(name) or helpers.get(name)
-            if isinstance(h, (ast.FunctionDef, ast.AsyncFunctionDef)) and h is not fn and h not in seen \
-                    and checks_jwt(h, helpers, (), (*seen, fn, h), _bind(h, n, env)):
-                return True
-        stack.extend(_live(n, env, helpers))
-    return False
+
+    def found(stack):
+        while stack:
+            n = stack.pop()
+            if isinstance(n, ast.Call):
+                name = _name(n.func)
+                if name == "require_jwt":
+                    return True
+                h = nested.get(name) or helpers.get(name)
+                if isinstance(h, (ast.FunctionDef, ast.AsyncFunctionDef)) and h is not fn and h not in seen \
+                        and checks_jwt(h, helpers, (), (*seen, fn, h), _bind(h, n, env)):
+                    return True
+            if isinstance(n, (ast.If, ast.IfExp)) and _truth(n.test, env) is None:
+                b, o = ([x] if isinstance(x, ast.AST) else _trim(x) for x in (n.body, n.orelse))
+                b, o = list(b), list(o)
+                if found([n.test]) or (found(list(b)) or _exits(b, helpers)) and (found(list(o)) or _exits(o, helpers)):
+                    return True
+                continue
+            stack.extend(_live(n, env, helpers))
+        return False
+
+    return found(_trim(fn.body))
 
 
 def contract_openapi(c: Ctx):
@@ -984,7 +1017,7 @@ def contract_openapi(c: Ctx):
     gw = {(r[0], r[1]) for r in routes if r[0].startswith("/api/v2")}
     # shortcut: a catch-all `/x/{path:path}` proxy covers every spec path below `/x/`.
     # The `/api/v2/{path}` 404 fallback is not a route for a spec path.
-    catch = {(p[:-2], m) for p, m in gw if p.endswith("/{}") and p != "/api/v2/{}"}
+    catch = {(p[:-4], m) for p, m in gw if p.endswith("/{**}") and p != "/api/v2/{**}"}
     for path, m, i in docs:
         covered = any(path.startswith(pre) and m == mm for pre, mm in catch)
         if (path, m) not in gw and not covered:
@@ -993,18 +1026,32 @@ def contract_openapi(c: Ctx):
     for path, m, p, ln, *_ in routes:
         if not path.startswith("/api/v2"):
             continue
-        is_catch = path.endswith("/{}") and any(q.startswith(path[:-2]) for q, _ in spec_set)
+        is_catch = path.endswith("/{**}") and any(q.startswith(path[:-4]) for q, _ in spec_set)
         if m in ("head", "options") or is_catch:
             continue
         if (path, m) not in spec_set:
             c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is not in gateway.openapi.yaml")
 
-    for path, m, p, ln, *_ in routes:  # an earlier route of the same file that matches this path serves it first
-        for q, mm, p2, ln2, *_ in routes:
-            # shortcut: a trailing `{}` matches any depth (norm() drops the `:path` converter), so `/x/{id}` over-shadows `/x/a/b`.
-            seg = lambda s: s.split("/")
-            if p2 == p and mm == m and ln2 < ln and q != path and (path, m) in spec_set and len(seg(q)) <= len(seg(path)) and all(
-                    a == "{}" or a == b for a, b in zip(seg(q), seg(path))) and (len(seg(q)) == len(seg(path)) or seg(q)[-1] == "{}"):
+    gw_svc = services(c).get("gateway")
+
+    def rank(key, seen=()):  # position of the include_router that serves a router: routers are served in include order
+        i = next((i for i, mt in enumerate(gw_svc.mounts) if key is not None and mt[2] == key), None)
+        up = None if i is None or gw_svc.mounts[i][3] in (None, *seen) else rank(gw_svc.mounts[i][3], (*seen, key))
+        return i if up is None else up
+
+    def before(r2, r):  # shortcut: include order is the order of the include_router calls as found, files in path order
+        if r2[2] == r[2] and r2[6] == r[6]:
+            return r2[3] < r[3]
+        # the `/api/v2/{path:path}` 404 fallback is no shadow across routers: it is meant to sit under every other route
+        return r2[0] != "/api/v2/{**}" and None not in (rank(r2[6]), rank(r[6])) and rank(r2[6]) < rank(r[6])
+
+    for r in routes:  # an earlier route (same router by line, else by include order) that matches this path serves it first
+        path, m, p, ln = r[:4]
+        for r2 in routes:
+            q, mm, ln2 = r2[0], r2[1], r2[3]
+            seg = lambda s: s.split("/")  # only `{**}` (a `{x:path}` converter, last) spans several segments: `/x/{id}` leaves `/x/a/b` alone
+            if mm == m and q != path and (path, m) in spec_set and before(r2, r) and len(seg(q)) <= len(seg(path)) and all(
+                    a in ("{}", "{**}") or a == b for a, b in zip(seg(q), seg(path))) and (len(seg(q)) == len(seg(path)) or seg(q)[-1] == "{**}"):
                 c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is shadowed by the earlier route {q} (line {ln2})")
 
     helpers = {}  # gateway functions by name, and module-level aliases holding a Depends/Security (Annotated[...])
@@ -1018,7 +1065,7 @@ def contract_openapi(c: Ctx):
                 helpers.setdefault(f.targets[0].id, f.value)
     for path, m in sorted(secured):  # a security requirement in the spec must be enforced by the handler
         r = next((x for x in routes if (x[0], x[1]) == (path, m)), None) or next(
-            (x for x in routes if x[0].endswith("/{}") and x[0] != "/api/v2/{}" and x[1] == m and path.startswith(x[0][:-2])), None)
+            (x for x in routes if x[0].endswith("/{**}") and x[0] != "/api/v2/{**}" and x[1] == m and path.startswith(x[0][:-4])), None)
         if r and not checks_jwt(r[4], helpers, r[5]):
             c.add("CONTRACT-openapi", r[2], r[3], f"{m.upper()} {path} requires security in the spec but the handler never checks the JWT")
 
