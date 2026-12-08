@@ -18,22 +18,25 @@ async function throttle(
 }
 
 const SLOW = { latency: 300, downloadThroughput: 250 * 1024 }
-const MIN_STREAM_BYTES = 1024 * 1024
+// Ten 6 s segments at least: shorter clips are fetched in a few round trips, which no throttle degrades.
+const MIN_DURATION_SECONDS = 60
 
 let videoId = ''
 
-// The catalog also holds tiny clips that download in one round trip, which no throttle can
-// degrade: watch the one with the biggest stream.
+// Watch the longest video that has both renditions (the quality test needs a 720p to switch to).
 test.beforeAll(async ({ request }) => {
   const catalog = await request.get('/api/v2/catalog/videos')
-  const { items } = (await catalog.json()) as { items: { id: string }[] }
-  let biggest = 0
-  for (const { id } of items) {
-    const res = await request.get(`/api/v2/stream/${id}?quality=720p`, { headers: { Range: 'bytes=0-0' } })
-    const size = Number(res.headers()['content-range']?.split('/')[1] ?? 0)
-    if (size > biggest) [videoId, biggest] = [id, size]
+  const { items } = (await catalog.json()) as {
+    items: { id: string; duration_seconds: number; qualities: string[] }[]
   }
-  test.skip(biggest < MIN_STREAM_BYTES, 'no video big enough to be throttled in the catalog')
+  const longest = items
+    .filter((item) => item.qualities.includes('360p') && item.qualities.includes('720p'))
+    .sort((a, b) => b.duration_seconds - a.duration_seconds)[0]
+  test.skip(
+    !longest || longest.duration_seconds < MIN_DURATION_SECONDS,
+    'no video of 60 s with 360p and 720p in the catalog',
+  )
+  videoId = longest.id
 })
 
 function videoState(page: Page) {
@@ -87,16 +90,36 @@ test('playback resumes after a network cut', async ({ page }) => {
     .toBeGreaterThan(stalledAt + 1)
 })
 
-// Blocked by #67 (adaptive streaming): today the quality <select> only reloads the same MP4
-// at another `quality` query. Enable once the player switches rendition without a reload.
-test.fixme('quality change keeps playing on a slow link (#67)', async ({ page }) => {
+// The rendition is read from the segment requests (/api/v2/stream/{id}/{quality}/seg_NNN.ts):
+// the page exposes no hls.js internals.
+test('quality change keeps position and playing on a slow link (#67, #69)', async ({ page }) => {
+  test.setTimeout(240_000)
+  const requested: string[] = []
+  page.on('request', (req) => {
+    const match = new URL(req.url()).pathname.match(/\/stream\/[^/]+\/(\d+p)\/seg_\d+\.ts$/)
+    if (match) requested.push(match[1])
+  })
   await throttle(page, SLOW)
   await page.goto(`/watch/${videoId}`)
   await expect.poll(async () => (await videoState(page)).currentTime, { timeout: 60_000 }).toBeGreaterThan(0.5)
 
+  for (const quality of ['360p', '720p']) {
+    const before = await videoState(page)
+    requested.length = 0
+    await page.getByLabel('Qualité').selectOption(quality)
+    // The switch must not reload the source: same position (within 1 s), same play state.
+    const after = await videoState(page)
+    expect(Math.abs(after.currentTime - before.currentTime)).toBeLessThan(1)
+    expect(after.paused).toBe(false)
+    // The player really fetches the chosen rendition from now on.
+    await expect.poll(() => requested.at(-1), { timeout: 60_000 }).toBe(quality)
+  }
+
+  // Back to the cheap rendition on the slow link: playback must carry on.
   const before = (await videoState(page)).currentTime
   await page.getByLabel('Qualité').selectOption('360p')
   await expect
-    .poll(async () => (await videoState(page)).currentTime, { timeout: 60_000 })
-    .toBeGreaterThan(before)
+    .poll(async () => (await videoState(page)).currentTime, { timeout: 120_000 })
+    .toBeGreaterThan(before + 1)
+  expect((await videoState(page)).paused).toBe(false)
 })

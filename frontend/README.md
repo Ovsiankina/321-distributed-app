@@ -32,9 +32,9 @@ Le serveur de dev Vite redirige `/api` vers la Gateway sur `http://127.0.0.1:800
 `e2e/degraded-network.spec.ts` pilote Chromium avec Playwright et limite le réseau par
 les devtools (CDP, `Network.emulateNetworkConditions`) : lecture et déplacement dans la
 vidéo sur un lien lent (250 Ko/s, 300 ms de latence), reprise après une coupure
-(`offline`). Le test de changement de qualité est en `test.fixme` tant que le streaming
-adaptatif (#67) n'existe pas. La vidéo vient de `GET /api/v2/catalog/videos` : celle dont
-le flux est le plus gros (au moins 1 Mo, sinon les tests sont ignorés).
+(`offline`), et changement de qualité (360p puis 720p) sans perdre la position ni la lecture, la
+rendition étant lue dans les requêtes de segments. La vidéo vient de `GET /api/v2/catalog/videos` :
+la plus longue qui propose 360p et 720p (au moins 60 s, sinon les tests sont ignorés).
 
 Il faut une pile complète qui sert la SPA et `/api/v2`, par exemple le cluster kind de
 [`k8s/README.md`](../k8s/README.md) avec son jeu de démonstration (`http://127.0.0.1`).

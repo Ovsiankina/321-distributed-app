@@ -124,6 +124,7 @@ export async function uploadVideo(fields: {
   }
 }
 
-export function streamUrl(videoId: string, quality: string): string {
-  return `${API_BASE}/stream/${encodeURIComponent(videoId)}?quality=${encodeURIComponent(quality)}`
+// Master playlist of the HLS ladder; its children are relative paths under the same prefix.
+export function streamUrl(videoId: string): string {
+  return `${API_BASE}/stream/${encodeURIComponent(videoId)}/master.m3u8`
 }
