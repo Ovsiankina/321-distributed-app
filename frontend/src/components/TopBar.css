@@ -3,7 +3,8 @@
   top: 0;
   z-index: 10;
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  /* Equal side tracks keep the search centred on the page, whatever the brand and actions widths. */
+  grid-template-columns: 1fr minmax(0, 480px) 1fr;
   grid-template-areas: 'brand search actions';
   align-items: center;
   gap: 16px;
@@ -64,6 +65,7 @@
 }
 
 .top-bar-actions {
+  justify-self: end;
   display: flex;
   align-items: center;
   gap: 8px;
