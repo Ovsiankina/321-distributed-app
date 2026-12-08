@@ -161,6 +161,10 @@ def r1_ingress(c: Ctx):
                 if t.group(1) == "NodePort" or name != "traefik":
                     c.add("R1-ingress", p, ln, f"Service {name} is {t.group(1)}")
         elif kind.group(1) == "Ingress":
+            d = re.search(r"defaultBackend:.*?service:\s*\n\s*name:\s*(\S+)", doc, re.S)
+            if d and d.group(1) not in ("gateway", "spa"):
+                ln = base + doc[: d.start()].count("\n")
+                c.add("R1-ingress", p, ln, f"defaultBackend routed to {d.group(1)}, only gateway and spa are allowed")
             for m in re.finditer(r"path:\s*(/\S*)(.*?)(?=\n\s*-\s*(?:path:|host:)|\Z)", doc, re.S):
                 svc = re.search(r"service:\s*\n\s*name:\s*(\S+)", m.group(2))
                 if not svc or svc.group(1) not in ("gateway", "spa"):

@@ -34,6 +34,8 @@ def add(rel, text):
 MUTATIONS = {
  "R1 ingress: /stream routed straight to media": add("k8s/ingress/ingress.yaml",
    "          - path: /stream\n            pathType: Prefix\n            backend:\n              service:\n                name: media\n                port:\n                  number: 8003\n"),
+ "R1 ingress: Ingress defaultBackend sends unmatched traffic to media": sub("k8s/ingress/ingress.yaml", "  rules:\n",
+   "  defaultBackend:\n    service:\n      name: media\n      port:\n        number: 8003\n  rules:\n"),
  "R1 ingress: catalog Deployment gets hostPort": sub("k8s/apps/catalog.yaml", "containerPort: 8002", "containerPort: 8002\n              hostPort: 8002"),
  "R1 ingress: kind overlay turns catalog Service into NodePort": add("deploy/kind/kustomization.yaml",
    "  - target:\n      kind: Service\n      name: catalog\n    patch: |-\n      - op: replace\n        path: /spec/type\n        value: NodePort\n"),
