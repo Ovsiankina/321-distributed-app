@@ -103,6 +103,19 @@ MUTATIONS = {
  "R7: Gateway whitelists x-user-id in a renamed tuple": lambda root: (
      (lambda p: p.write_text(p.read_text().replace("_V2_HEADERS", "_FORWARDED")))(root / "services/gateway/app/proxy.py"),
      sub("services/gateway/app/proxy.py", '    "authorization",\n', '    "authorization",\n    "x-user-id",\n')(root)),
+ "R7: Gateway whitelists x-user-id via tuple concatenation": sub("services/gateway/app/proxy.py", "for name in _V2_HEADERS if", 'for name in _V2_HEADERS + ("x-user-id", "x-channel-id") if'),
+ "R7: Gateway whitelists x-user-id via starred unpacking": sub("services/gateway/app/proxy.py", "for name in _V2_HEADERS if", 'for name in (*_V2_HEADERS, "x-user-id", "x-channel-id") if'),
+ "R7: Gateway whitelists x-user-id by membership": sub("services/gateway/app/proxy.py", "name: request.headers[name] for name in _V2_HEADERS if name in request.headers", 'name: request.headers[name] for name in request.headers if name in ("authorization", "range", "x-user-id")'),
+ "R7: Gateway whitelists x-user-id on an attribute": lambda root: (
+     sub("services/gateway/app/proxy.py", "_HOP_BY_HOP =", 'class _Cfg:\n    pass\n\n\ncfg = _Cfg()\ncfg.forward = ("authorization", "range", "x-user-id")\n_HOP_BY_HOP =')(root),
+     sub("services/gateway/app/proxy.py", "for name in _V2_HEADERS if", "for name in cfg.forward if")(root)),
+ "R7: Gateway whitelists x-user-id in an oddly named tuple": lambda root: (
+     sub("services/gateway/app/proxy.py", "_HOP_BY_HOP =", '_PASS_UNBLOCKED = ("authorization", "range", "x-user-id")\n_HOP_BY_HOP =')(root),
+     sub("services/gateway/app/proxy.py", "for name in _V2_HEADERS if", "for name in _PASS_UNBLOCKED if")(root)),
+ "R7: Gateway whitelists x-user-id from a split string": lambda root: (
+     sub("services/gateway/app/proxy.py", "_HOP_BY_HOP =", '_EXTRA = "x-user-id,x-channel-id".split(",")\n_HOP_BY_HOP =')(root),
+     sub("services/gateway/app/proxy.py", "for name in _V2_HEADERS if", "for name in (*_V2_HEADERS, *_EXTRA) if")(root)),
+ "R7: Gateway forwards the client x-user-id": sub("services/gateway/app/proxy.py", '    headers["x-forwarded-prefix"] = forwarded_prefix\n', '    headers["x-forwarded-prefix"] = forwarded_prefix\n    if "x-user-id" in request.headers:\n        headers["x-user-id"] = request.headers["x-user-id"]\n'),
  "R7: Gateway drops the JWT check on favorites": sub("services/gateway/app/routers/v2.py", 'return await _forward_auth("favorites", request, needs_jwt=True)', 'return await _forward_auth("favorites", request, needs_jwt=False)'),
  "R7: Gateway helper ignores needs_jwt": sub("services/gateway/app/routers/v2.py", "identity = require_jwt(request) if needs_jwt else None", "identity = None"),
  "R7: Gateway helper outside routers/ ignores needs_jwt": lambda root: (
