@@ -831,8 +831,15 @@ def po_no_dropped_tech(c: Ctx):
         dicts = {ast.unparse(t) for n in ast.walk(tree or ast.Module([], [])) if isinstance(n, (ast.Assign, ast.AnnAssign)) and empty(n.value)
                  for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, (ast.Name, ast.Attribute))}
         writes, reads = {}, {}
+        # a gauge (`d[k] += 1`, a number) or a registry of upstream URLs is not a cache: only a stored body/result is
+        plain = {id(t) for n in ast.walk(tree or ast.Module([], [])) if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None
+                 for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Subscript)
+                 and (isinstance(n, ast.AugAssign) or isinstance(n.value, (ast.Constant, ast.BinOp))
+                      or isinstance(n.value, (ast.Name, ast.Attribute)) and re.search(r"(?i)url|uri|host|addr|endpoint|upstream|base", ast.unparse(n.value)))}
         for fn in ast.walk(tree) if tree else ():
             for n in ast.walk(fn) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) else ():
+                if id(n) in plain:
+                    continue
                 if isinstance(n, ast.Subscript):
                     (writes if isinstance(n.ctx, ast.Store) else reads).setdefault(ast.unparse(n.value), {}).setdefault(fn, n.lineno)
                 elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "pop"):
@@ -917,16 +924,35 @@ def no_new_service(c: Ctx):
 
 
 def r5_no_video_on_bus(c: Ctx):
-    # shortcut: a key is judged by its name words and by its value (file content), not by tracing a payload through variables.
+    # shortcut: a key is judged by its name words; a file-content value counts only when its dict reaches a publish call,
+    # followed by name (any scope) through assignment, `x[k] = v`, `x.update(...)` and `dict(x, ...)`.
     meta = {"type", "path", "count", "duration", "size", "name", "id", "title", "length", "url", "format", "ext", "seconds", "metadata"}
     blob, filey = {"bytes", "binary", "raw", "content", "data", "blob", "base64", "b64"}, {"video", "mp4", "file"}
-    reads_file = re.compile(r"read_bytes|\.read\(|b64encode|open\(")
+    summary = {"hexdigest", "digest", "len", "sha256", "sha1", "md5"}  # a hash or a size of the file is not the file
 
-    def bad(key, value, in_publish):
+    def reads_file(v):
+        stack = [v]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, ast.Call):
+                f = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
+                if f in summary:
+                    continue
+                if f in ("read_bytes", "read", "b64encode", "open"):
+                    return True
+            stack.extend(ast.iter_child_nodes(n))
+        return False
+
+    def root(e):
+        while isinstance(e, (ast.Subscript, ast.Attribute)):
+            e = e.value
+        return e.id if isinstance(e, ast.Name) else None
+
+    def bad(key, value, in_publish, flows):
         key, words = str(key), set(re.split(r"[^a-z0-9]+", str(key).lower()))
         if key.startswith((".", "thumbnail_")) or "/" in key:  # a MIME map or a thumbnail is not a video payload
             return False
-        if value is not None and reads_file.search(ast.unparse(value)):
+        if flows and value is not None and reads_file(value):
             return True
         if words & meta:
             return False
@@ -934,13 +960,31 @@ def r5_no_video_on_bus(c: Ctx):
 
     for p in c.files(*APP_DIRS, skip_tests=True):
         tree = c.py_ast(p)
-        in_publish = {x for n in ast.walk(tree) if isinstance(n, ast.Call) and re.search(r"publish|Message", ast.unparse(n.func)) for x in ast.walk(n)} if tree else set()
-        for n in ast.walk(tree) if tree else ():
+        if not tree:
+            continue
+        pubs = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and re.search(r"publish|Message", ast.unparse(n.func))]
+        in_publish = {x for n in pubs for x in ast.walk(n)}
+        sent = {x.id for n in pubs for x in ast.walk(n) if isinstance(x, ast.Name)}  # names that reach a publish call
+        flowing = set(in_publish)
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and any(
+                    root(t) in sent for t in (n.targets if isinstance(n, ast.Assign) else [n.target])):
+                flowing |= set(ast.walk(n.value))
+                if isinstance(n, ast.Assign):
+                    flowing.add(n)
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "update" and root(n.func.value) in sent:
+                flowing |= set(ast.walk(n))
+        for n in ast.walk(tree):
             pairs = [(k.value, v, k.lineno) for k, v in zip(getattr(n, "keys", []), getattr(n, "values", [])) if isinstance(k, ast.Constant)]
-            if isinstance(n, ast.Call) and "publish" in ast.unparse(n.func):
-                pairs += [(k.arg, k.value, n.lineno) for k in n.keywords]
+            if isinstance(n, ast.Call) and (n in flowing or "publish" in ast.unparse(n.func)):
+                pairs += [(k.arg, k.value, n.lineno) for k in n.keywords if k.arg]
+                if "Message" in ast.unparse(n.func):  # the AMQP body itself
+                    pairs += [("body", a, n.lineno) for a in n.args[:1]]
+            if isinstance(n, ast.Assign) and n in flowing and isinstance(n.targets[0], ast.Subscript):
+                k = n.targets[0].slice
+                pairs.append((k.value if isinstance(k, ast.Constant) else ast.unparse(k), n.value, n.lineno))
             for key, value, ln in pairs:
-                if bad(key, value, n in in_publish):
+                if bad(key, value, n in in_publish, n in flowing):
                     c.add("R5-no-video-on-bus", p, ln, f"{key!r} key: video files must not travel on the bus")
 
 
