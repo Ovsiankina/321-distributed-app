@@ -138,6 +138,6 @@ curl -i http://127.0.0.1/api/v2/catalog/videos          # passe par Traefik puis
 curl -i http://127.0.0.1/                            # la SPA
 curl -ik https://127.0.0.1:8443/api/v2/catalog/videos   # TLS terminé par Traefik
 kubectl -n stream321 get svc                         # un seul LoadBalancer, le reste en ClusterIP
-kubectl -n stream321 delete pod -l app.kubernetes.io/name=catalog --wait=false
+kubectl -n stream321 delete "$(kubectl -n stream321 get pod -l app.kubernetes.io/name=catalog -o name | head -1)" --wait=false   # un seul pod
 curl -i http://127.0.0.1/api/v2/catalog/videos          # le service répond toujours
 ```
