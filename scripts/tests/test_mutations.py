@@ -31,6 +31,11 @@ def add(rel, text):
     return f
 
 
+KUST = "deploy/kind/kustomization.yaml"
+SIDECAR = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: catalog\nspec:\n  template:\n    spec:\n      containers:\n        - name: recommender\n          image: stream321/recommender:1\n"
+ind = lambda t, n: "".join(" " * n + l + "\n" for l in t.splitlines())
+
+
 MUTATIONS = {
  "R1 ingress: /stream routed straight to media": add("k8s/ingress/ingress.yaml",
    "          - path: /stream\n            pathType: Prefix\n            backend:\n              service:\n                name: media\n                port:\n                  number: 8003\n"),
@@ -45,6 +50,7 @@ MUTATIONS = {
  "R1 ingress: /stream path to media added by a kind overlay patch": add("deploy/kind/kustomization.yaml",
    "  - target:\n      kind: Ingress\n      name: stream321\n    patch: |-\n      - op: add\n        path: /spec/rules/0/http/paths/0\n        value:\n          path: /stream\n          pathType: Prefix\n          backend:\n            service:\n              name: media\n              port:\n                number: 8003\n"),
  "R1 ingress: catalog Deployment gets hostPort": sub("k8s/apps/catalog.yaml", "containerPort: 8002", "containerPort: 8002\n              hostPort: 8002"),
+ "R1 ingress: Gateway API HTTPRoute sends /stream to media": add("k8s/ingress/route.yaml", "apiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: stream\nspec:\n  parentRefs:\n    - name: traefik\n  rules:\n    - matches:\n        - path:\n            type: PathPrefix\n            value: /stream\n      backendRefs:\n        - name: media\n          port: 8003\n"),
  "R1 ingress: kind overlay turns catalog Service into NodePort": add("deploy/kind/kustomization.yaml",
    "  - target:\n      kind: Service\n      name: catalog\n    patch: |-\n      - op: replace\n        path: /spec/type\n        value: NodePort\n"),
  "R1 client: SPA fetches a service by host:port": add("frontend/src/lib/direct.ts", "export const thumbs = () => fetch('http://localhost:8002/health')\n"),
@@ -217,6 +223,11 @@ MUTATIONS = {
  "New microservice: overlay strategic patch, non-indented list": add("deploy/kind/kustomization.yaml", "  - target:\n      kind: Deployment\n      name: catalog\n    patch: |-\n" + "".join("      " + l + "\n" for l in 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: catalog\nspec:\n  template:\n    spec:\n      containers:\n      - name: recommender\n        image: stream321/recommender:dev'.splitlines())),
  "New microservice: overlay strategic patch, image before name": add("deploy/kind/kustomization.yaml", "  - target:\n      kind: Deployment\n      name: catalog\n    patch: |-\n" + "".join("      " + l + "\n" for l in 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: catalog\nspec:\n  template:\n    spec:\n      containers:\n        - image: stream321/recommender:dev\n          name: recommender'.splitlines())),
  "New microservice: overlay strategic patch adds a second container": add("deploy/kind/kustomization.yaml", "  - target:\n      kind: Deployment\n      name: catalog\n    patch: |-\n" + "".join("      " + l + "\n" for l in 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: catalog\nspec:\n  template:\n    spec:\n      containers:\n        - name: recommender\n          image: stream321/recommender:dev'.splitlines())),
+ "New microservice: patchesStrategicMerge inline entry adds a sidecar": add(KUST, "patchesStrategicMerge:\n  - |-\n" + ind(SIDECAR, 4)),
+ "New microservice: patchesStrategicMerge file entry adds a sidecar": lambda root: (add("deploy/kind/sidecar.yaml", SIDECAR)(root), add(KUST, "patchesStrategicMerge:\n  - sidecar.yaml\n")(root)),
+ "New microservice: second `- patch:` entry without target adds a sidecar": add(KUST, "  - patch: |-\n" + ind(SIDECAR, 6)),
+ "New microservice: recommender Deployment wrapped in kind: List": add("deploy/kind/recommender.yaml", "apiVersion: v1\nkind: List\nitems:\n  - apiVersion: apps/v1\n    kind: Deployment\n    metadata:\n      name: recommender\n    spec:\n      template:\n        spec:\n          containers:\n            - name: recommender\n              image: stream321/recommender:1\n"),
+ "New microservice: workload pulled as a remote kustomize resource": sub(KUST, "  - ../../k8s\n", "  - ../../k8s\n  - https://github.com/example/recommender//deploy?ref=v1\n"),
  "CONTROL: SPA calls /api/catalog (lint must fail)": add("frontend/src/lib/direct.ts", "export const v1 = () => fetch('/api/catalog/videos')\n"),
 }
 

@@ -752,6 +752,35 @@ def test_legit_kustomize_patches(tmp_path, kind, name, body):
         assert check(tmp_path / rule, rule, {"deploy/kind/kustomization.yaml": patch}) == []
 
 
+def test_legit_k8s_scale_and_overlay_extras(tmp_path):
+    hpa = "apiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: catalog\nspec:\n  scaleTargetRef:\n    kind: Deployment\n    name: catalog\n  minReplicas: 2\n  maxReplicas: 4\n---\napiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: catalog\nspec:\n  minAvailable: 1\n  selector:\n    matchLabels:\n      app: catalog\n"
+    extras = "resources:\n  - ../../k8s\nimages:\n  - name: stream321/catalog\n    newTag: kind\nreplicas:\n  - name: catalog\n    count: 1\nconfigMapGenerator:\n  - name: kind-extra\n    literals:\n      - LOG_LEVEL=debug\n"
+    for rule in ("NO-NEW-SERVICE", "R1-ingress"):
+        assert check(tmp_path / rule, rule, {"k8s/apps/catalog-scale.yaml": hpa, "deploy/kind/kustomization.yaml": extras}) == []
+
+
+def test_kustomize_patch_entries_and_lists(tmp_path):
+    side = SP + "      containers:\n        - name: recommender\n"
+    ind = lambda t, n: "".join(" " * n + l + "\n" for l in t.splitlines())
+    bad = {
+        "inline": {"deploy/kind/kustomization.yaml": "patchesStrategicMerge:\n  - |-\n" + ind(side, 4)},
+        "file": {"deploy/kind/kustomization.yaml": "patchesStrategicMerge:\n  - s.yaml\n", "deploy/kind/s.yaml": side},
+        "notarget": {"deploy/kind/kustomization.yaml": KUST.format(kind="Deployment", name="catalog", body="      - op: replace\n        path: /spec/replicas\n        value: 1\n") + "  - patch: |-\n" + ind(side, 6)},
+        "list": {"deploy/kind/r.yaml": "kind: List\nitems:\n  - kind: Deployment\n    metadata:\n      name: recommender\n"},
+        "remote": {"deploy/kind/kustomization.yaml": "resources:\n  - ../../k8s\n  - https://github.com/example/r//deploy?ref=v1\n"},
+    }
+    for k, files in bad.items():
+        assert check(tmp_path / k, "NO-NEW-SERVICE", files), k
+    ok = {"deploy/kind/kustomization.yaml": "patchesStrategicMerge:\n  - |-\n" + ind(SP + "      containers:\n        - name: catalog\n          imagePullPolicy: Never\n", 4)
+          + "resources:\n  - ../../k8s\n", "deploy/kind/l.yaml": "kind: List\nitems:\n  - kind: Deployment\n    metadata:\n      name: catalog\n"}
+    assert check(tmp_path / "ok", "NO-NEW-SERVICE", ok) == []
+
+
+def test_r1_ingress_gateway_api_route(tmp_path):
+    route = "apiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nspec:\n  rules:\n    - backendRefs:\n        - name: {n}\n          port: 8000\n"
+    bad_and_good(tmp_path, "R1-ingress", {"k8s/r.yaml": route.format(n="media")}, {"k8s/r.yaml": route.format(n="gateway")})
+
+
 def test_legit_container_list_forms(tmp_path):
     flow = POD + "      volumes: [{name: tmp, emptyDir: {}}]\n      containers: [{name: catalog, image: x, ports: [{name: http}]}]\n"
     unind = POD + "      containers:\n      - name: catalog\n        image: x\n        ports:\n        - name: http\n"
