@@ -1,11 +1,9 @@
 import time
 
-import httpx
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from app import proxy as proxy_module
 
 _KEY = Ed25519PrivateKey.generate()
 
@@ -144,19 +142,3 @@ def test_v2_auth_favorites_forward_identity(client, monkeypatch):
         assert captured["url"] == f"http://auth.test/api/auth/{path}"
         assert captured["headers"]["x-user-id"] == "42"
 
-
-def test_v1_catalog_is_marked_deprecated(client, monkeypatch):
-    class Broken:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args):
-            return None
-
-        async def request(self, *_args, **_kwargs):
-            raise httpx.ConnectError("down")
-
-    monkeypatch.setattr(proxy_module.httpx, "AsyncClient", lambda **_kw: Broken())
-    response = client.get("/api/catalog/videos")
-    assert response.status_code == 502
-    assert response.headers.get("deprecation") == "true"

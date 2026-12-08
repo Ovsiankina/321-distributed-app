@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Gateway (étape 14) : API v1 retirée. Routeurs `auth`, `catalog`, `streaming`, `subtitles`, `home`, en-tête `Deprecation`, `forward_request` et la config Subtitles supprimés ; `/api/*` hors `/api/v2` répond `404 Route inconnue`. Contrat OpenAPI et docs ramenés à la v2.
 - Docs : spec v2 servie progressivement ; upload étape 9 confirmé (`API_GATEWAY.md`) ; décisions `channel_id` et formulaire d'envoi ; plan §8.1 (ordre 1/2-9, intégration backend, doc avant code) ; note R9 `bookworm`.
 
 ### Added

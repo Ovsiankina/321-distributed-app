@@ -104,10 +104,10 @@ est autosigné : `curl` a besoin de `-k`.
 Vérifications de l'étape 13 :
 
 ```bash
-curl -i http://127.0.0.1/api/catalog/videos          # passe par Traefik puis la Gateway
+curl -i http://127.0.0.1/api/v2/catalog/videos          # passe par Traefik puis la Gateway
 curl -i http://127.0.0.1/                            # la SPA
-curl -ik https://127.0.0.1:8443/api/catalog/videos   # TLS terminé par Traefik
+curl -ik https://127.0.0.1:8443/api/v2/catalog/videos   # TLS terminé par Traefik
 kubectl -n stream321 get svc                         # un seul LoadBalancer, le reste en ClusterIP
 kubectl -n stream321 delete pod -l app.kubernetes.io/name=catalog --wait=false
-curl -i http://127.0.0.1/api/catalog/videos          # le service répond toujours
+curl -i http://127.0.0.1/api/v2/catalog/videos          # le service répond toujours
 ```
