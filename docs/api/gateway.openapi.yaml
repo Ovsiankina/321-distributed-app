@@ -713,7 +713,6 @@ paths:
       operationId: listFavoritesV2
       summary: Liste des favoris
       description: |
-        À confirmer en équipe avant implémentation.
         `videos` est réduit à ce que le service Auth connaît par les messages
         `video.published`. Le client charge le reste depuis le catalogue.
       x-proxied-to: auth
@@ -963,7 +962,6 @@ paths:
       operationId: uploadVideoV2
       summary: Envoyer une vidéo
       description: |
-        À confirmer en équipe avant implémentation.
         JWT vérifié par la Gateway ; le compte doit être un compte créateur
         (claim `channel_id`).
         Traitement asynchrone : `202` signifie que le fichier est accepté. La

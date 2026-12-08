@@ -64,7 +64,7 @@ _TODO : pour chaque endpoint restant, définir la méthode, le chemin, le schém
 
 La v2 est l'API de l'architecture cible ([`ARCHITECTURE.md`](ARCHITECTURE.md)). Les conventions de la v1 s'appliquent, sauf mention contraire ci-dessous.
 
-**État : contrat stable ; la Gateway sert progressivement `/api/v2` selon le [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration).** Chaque route s'implémente à l'étape indiquée dans le tableau ci-dessous, pas avant et pas dans un autre ordre. Les routes marquées « à confirmer » ne s'implémentent qu'après validation en équipe de leur corps (favoris GET v2 uniquement, à ce jour).
+**État : contrat stable ; la Gateway sert progressivement `/api/v2` selon le [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration).** Chaque route s'implémente à l'étape indiquée dans le tableau ci-dessous, pas avant et pas dans un autre ordre. Toutes les décisions de détail sont confirmées (PO, 8 décembre 2026).
 
 ### Ce qui change par rapport à la v1
 
@@ -82,7 +82,7 @@ La v2 est l'API de l'architecture cible ([`ARCHITECTURE.md`](ARCHITECTURE.md)). 
 | POST | `/api/v2/auth/register` | Auth, `/api/auth/register` | non | 201, 400, 409, 502 | 2 |
 | POST | `/api/v2/auth/login` | Auth, `/api/auth/login` | non | 200, 400, 401, 429, 502 | 2 |
 | GET | `/api/v2/auth/me` | Auth, `/api/auth/me` | oui | 200, 401, 502 | 2, 4 |
-| GET | `/api/v2/auth/favorites` | Auth, `/api/auth/favorites` | oui | 200, 401, 502 | 11, à confirmer |
+| GET | `/api/v2/auth/favorites` | Auth, `/api/auth/favorites` | oui | 200, 401, 502 | 11 |
 | POST | `/api/v2/auth/favorites/{video_id}` | Auth, `/api/auth/favorites/{video_id}` | oui | 201, 401, 404, 502 | 11 |
 | DELETE | `/api/v2/auth/favorites/{video_id}` | Auth, `/api/auth/favorites/{video_id}` | oui | 204, 401, 502 | 11 |
 | GET | `/api/v2/catalog/videos` | Catalog, `/api/catalog/videos` | non | 200, 502 | 2 |
@@ -99,7 +99,7 @@ Différences de corps avec la v1 (schémas dans le fichier OpenAPI) :
 
 | Route | Différence |
 |-------|------------|
-| `GET /api/v2/auth/favorites` | `videos` ne contient que `id`, `title`, `channel_id`. Le client charge le reste depuis le catalogue. **À confirmer.** |
+| `GET /api/v2/auth/favorites` | `videos` ne contient que `id`, `title`, `channel_id`. Le client charge le reste depuis le catalogue. |
 | `POST /api/v2/auth/favorites/{video_id}` | Même corps. Auth valide la vidéo dans sa propre table, sans appeler le Catalog. |
 | `GET /api/v2/catalog/*` | Même corps. `thumbnail_url` commence par `/api/v2`. |
 | `POST /api/v2/upload/videos` | Corps et codes selon [`api/gateway.openapi.yaml`](api/gateway.openapi.yaml) et [`MIGRATION_V2.md`](architecture/MIGRATION_V2.md) §6.4 (étape 9). |
