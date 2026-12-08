@@ -8,7 +8,7 @@ c4rizer (proche de Structurizr) ; les diagrammes en sont générés.
 
 | Workspace | Contenu |
 |-----------|---------|
-| [`as-is/workspace.dsl`](as-is/workspace.dsl) | État actuel, relevé dans le code de `dev` (identique à `main` au 2026-12-08). Mêmes positions que la cible, pour comparer les vues côte à côte. Tag `Violation` (trait rouge) : le proxy Vite qui envoie `/api` au Catalog sans passer par la Gateway. Tag `Ecart` (bordure rouge) : SPA, Gateway et Auth, présents mais incomplets ; ce qui leur manque est écrit dans leur description. |
+| [`as-is/workspace.dsl`](as-is/workspace.dsl) | État actuel, relevé dans le code de `feature/final-stretch` (2026-12-08) et vérifié sur un cluster kind. Mêmes positions que la cible, pour comparer les vues côte à côte. Aucun écart connu à la cible : `scripts/check_architecture.py` le vérifie à chaque PR. |
 | [`to-be/workspace.dsl`](to-be/workspace.dsl) | Architecture cible décidée : Gateway en point d'entrée unique avec `/api/v2`, bus de messages RabbitMQ (événements), Service Média (le squelette Upload étendu : réception et lecture des vidéos), un stockage par microservice et aucun stockage partagé entre services, déploiement Kubernetes avec Traefik en entrée et Prometheus dans un namespace d'observabilité. Les nouveaux conteneurs et les flux asynchrones sont distingués par des tags. |
 
 La référence contraignante est [`../ARCHITECTURE.md`](../ARCHITECTURE.md) : elle

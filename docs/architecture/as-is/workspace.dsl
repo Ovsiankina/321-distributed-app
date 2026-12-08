@@ -1,71 +1,60 @@
 // Stream321 - architecture ACTUELLE (as-is), modèle C4 au format c4rizer.
 //
-// Périmètre : branche `dev`, identique à `main` au 2026-12-08 (après les PR
-// #64 et #65). Relevé dans le code, pas dans la documentation.
+// Périmètre : branche `feature/final-stretch` au 2026-12-08 (fin de la
+// migration, étapes 15 et 16 abandonnées par décision PO). Relevé dans le
+// code et vérifié sur un cluster kind (.claude/fleet/kind-report.md, hors dépôt).
 //
 // Légende (tags) :
-//   Violation  relation qui enfreint une règle de docs/ARCHITECTURE.md :
-//              trait rouge épais.
-//   Ecart      conteneur présent mais incomplet par rapport à la cible :
-//              bordure rouge épaisse. Ce qui manque est écrit dans sa
-//              description.
 //   Async      relation asynchrone via le bus (AMQP) : trait pointillé orange.
 //   Evenements conteneurs reliés au bus ; la vue filtrée asis-c2-mom garde ces
 //              conteneurs et les relations Async.
 //   Gateway, Broker, Database, Storage, WebApp : mêmes formes que la cible.
 //
 // Les positions reprennent celles de to-be/workspace.dsl : asis-c2 et tobe-c2
-// se comparent côte à côte. Absent par rapport à la cible : Auth sur le bus
-// (favoris et video_refs).
-//
-// Détails non dessinés : la v1 (/api) est marquée dépréciée mais toujours
-// routée ; /api/subtitles pointe vers un service qui n'existe pas ;
-// services/catalog/app/media.py (ffmpeg, CATALOG_VIDEOS_DIR) n'est plus
-// importé par personne ; le service Média vit encore dans services/upload.
+// se comparent côte à côte. Aucun écart connu à la cible ;
+// scripts/check_architecture.py le vérifie à chaque PR.
 //
 // Valider et dessiner (depuis la racine du dépôt) :
 //   c4rizer validate docs/architecture/as-is/workspace.dsl
 //   c4rizer lint docs/architecture/as-is/workspace.dsl
 //   c4rizer render docs/architecture/as-is/workspace.dsl -o docs/architecture/as-is/diagrams
 
-workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle v1 et v2, trois microservices, RabbitMQ pour la saga d'upload, déploiement Kubernetes derrière Traefik avec Prometheus." {
+workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /api/v2 seule, trois microservices reliés par RabbitMQ, déploiement Kubernetes derrière Traefik avec Prometheus." {
 
     model {
         visitor = person "Visiteur" "Anonyme : parcourt, recherche et regarde des vidéos sans compte."
-        member = person "Utilisateur inscrit" "Se connecte. L'écran des favoris existe, mais Auth n'a pas encore de route favoris."
-        creator = person "Créateur" "Compte lié à une chaîne (channel_id). Peut téléverser par l'API v2 ; la SPA n'a pas encore de page d'upload."
+        member = person "Utilisateur inscrit" "Se connecte et gère ses vidéos favorites."
+        creator = person "Créateur" "Compte lié à une chaîne (channel_id) ; téléverse des vidéos."
 
         stream321 = softwareSystem "Stream321" "Plateforme de streaming vidéo." {
-            spa = container "Application web" "SPA : accueil, recherche, lecteur, connexion, favoris. Appelle /api (v1), jamais /api/v2 ; pas d'upload." "React, TypeScript ; serveur Vite en dev, nginx dans Kubernetes" "WebApp,Ecart"
-            gateway = container "API Gateway" "Route /api (v1) et /api/v2 vers Auth, Catalog, Média ; JWT et Range sur v2. Sans cache ni journaux." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway,Ecart"
-            auth = container "Service Auth" "Comptes et émission des JWT (Ed25519, claim channel_id). Ni favoris, ni video_refs, ni abonnement au bus." "Python 3.12, FastAPI, SQLAlchemy, Argon2id, PyJWT EdDSA" "Ecart"
-            authDb = container "Base Auth" "Table users seulement." "MariaDB 11" "Database"
+            spa = container "Application web" "SPA : accueil, recherche, lecteur, connexion, favoris, upload. N'appelle que /api/v2." "React, TypeScript, servie par nginx" "WebApp"
+            gateway = container "API Gateway" "Point d'entrée unique : /api/v2 vers Auth, Catalog et Média (JWT validé, Range relayé)." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway"
+            auth = container "Service Auth" "Comptes, JWT (Ed25519), favoris ; garde video_refs, copie locale des vidéos tenue par le bus." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Evenements"
+            authDb = container "Base Auth" "Tables users, favorites, video_refs et processed_events." "MariaDB 11" "Database"
             catalog = container "Service Catalog" "Métadonnées, recherche, miniatures en base. Consomme video.uploaded ; publie published, removed, rejected." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Evenements"
             catalogDb = container "Base Catalog" "Tables videos (miniature en colonne thumbnail_jpeg) et tags." "MariaDB 11" "Database"
             media = container "Service Média" "Code dans services/upload. Reçoit (202), crée la miniature, publie video.uploaded, sert les MP4 (206)." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Evenements"
-            broker = container "Bus de messages" "MOM : exchange stream321.events, une file durable par abonné. Pas encore d'exchange stream321.logs." "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Evenements"
+            broker = container "Bus de messages" "MOM : exchange stream321.events, une file durable par abonné. Journaux sur la sortie standard des pods." "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Evenements"
             videoStore = container "Stockage vidéo" "Fichiers MP4, privés au Service Média." "Volume media-videos (PVC dans Kubernetes)" "Storage"
         }
 
         visitor -> spa "Parcourt, recherche et regarde des vidéos" "HTTPS"
-        member -> spa "Se connecte ; les favoris répondent 404" "HTTPS"
-        creator -> spa "Se connecte ; aucun écran d'upload" "HTTPS"
+        member -> spa "Se connecte et gère ses favoris" "HTTPS"
+        creator -> spa "Téléverse des vidéos" "HTTPS"
 
-        // Kubernetes : nginx sert la SPA, Traefik envoie /api à la passerelle.
-        spa -> gateway "Appelle /api (v1) dans Kubernetes, jamais /api/v2" "JSON/HTTPS"
-        // npm run dev : le proxy Vite envoie tout /api au Catalog (127.0.0.1:8002).
-        spa -> catalog "En dev, le proxy Vite envoie tout /api au Catalog, sans passer par la passerelle" "JSON/HTTP" "Violation"
+        spa -> gateway "Appelle l'API /api/v2" "JSON/HTTPS"
 
-        gateway -> auth "Route /api/auth et /api/v2/auth" "JSON/HTTP"
-        gateway -> catalog "Route /api/catalog et /api/v2/catalog" "JSON/HTTP"
-        gateway -> media "Route /api/stream, /api/v2/stream/{id} (Range) et /api/v2/upload/videos (JWT requis)" "HTTP (multipart, Range 206)"
+        gateway -> auth "Route /api/v2/auth (comptes, favoris)" "JSON/HTTP"
+        gateway -> catalog "Route /api/v2/catalog (lecture publique)" "JSON/HTTP"
+        gateway -> media "Route /api/v2/upload/videos (JWT requis) et /api/v2/stream/{id} (Range relayé)" "HTTP (multipart, Range 206)"
 
-        auth -> authDb "Lit et écrit les comptes" "SQL (PyMySQL)"
+        auth -> authDb "Lit et écrit comptes, favoris et video_refs" "SQL (PyMySQL)"
         catalog -> catalogDb "Lit et écrit vidéos, miniatures et tags" "SQL (PyMySQL)"
         media -> videoStore "Écrit et lit les MP4" "Système de fichiers"
 
         media -> broker "Publie video.uploaded ; consomme video.rejected" "AMQP" "Async"
         catalog -> broker "Consomme video.uploaded ; publie video.published, video.removed et video.rejected" "AMQP" "Async"
+        auth -> broker "Consomme video.published et video.removed" "AMQP" "Async"
 
         prod = deploymentEnvironment "Production" {
             cluster = deploymentNode "Cluster Kubernetes" "Cluster kind (deploy/kind). Services ClusterIP, sauf Traefik (LoadBalancer)." "Kubernetes" {
@@ -75,7 +64,7 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle v
                     }
                 }
                 ns = deploymentNode "stream321" "Namespace de l'application." "Namespace" {
-                    config = infrastructureNode "ConfigMap stream321-config" "URL des services par le DNS du cluster, URL AMQP." "ConfigMap"
+                    config = infrastructureNode "ConfigMap stream321-config" "URL des services par le DNS du cluster et réglages JWT de la passerelle." "ConfigMap"
                     secret = infrastructureNode "Secret stream321-secrets" "Clés JWT Ed25519, identifiants MariaDB et RabbitMQ." "Secret"
                     ingress = infrastructureNode "Traefik" "Seule entrée externe (Service LoadBalancer), termine TLS." "Traefik 3, 2 réplicas"
                     spaDep = deploymentNode "spa" "nginx, sondes sur /." "Deployment" {
@@ -118,20 +107,22 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle v
             ingress -> spaPod "Route / vers la SPA" "HTTP"
             ingress -> gatewayPod "Route /api vers la passerelle" "HTTP"
             prometheus -> gatewayPod "Collecte /metrics" "HTTP (pull)"
+            prometheus -> ingress "Collecte /metrics" "HTTP (pull)"
+            prometheus -> brokerPod "Collecte /metrics (files, messages en attente)" "HTTP (pull)"
         }
     }
 
     views {
         systemContext stream321 "asis-c1" "Contexte de Stream321, état actuel" {
             title "Stream321 - contexte système (as-is)"
-            subtitle "Les trois profils existent ; favoris et upload n'ont pas encore d'écran qui fonctionne."
+            subtitle "Les trois profils d'utilisateurs et la plateforme ; aucun système externe."
             include *
             technology off
         }
 
         container stream321 "asis-c2" "Conteneurs de Stream321, état actuel" {
             title "Stream321 - conteneurs (as-is)"
-            subtitle "Rouge : violation (trait) ou conteneur incomplet (bordure). Orange pointillé : bus. Absent : Auth sur le bus."
+            subtitle "Passerelle /api/v2 unique, aucun appel direct entre services, événements via RabbitMQ (pointillés). Conforme à la cible."
             include *
             maxCrossings 0
             labelWidth 20
@@ -159,9 +150,8 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle v
 
         deployment stream321 "Production" "asis-k8s" "Déploiement Kubernetes de Stream321, état actuel" {
             title "Stream321 - déploiement Kubernetes (as-is)"
-            subtitle "Namespace stream321 complet sauf Redis ; namespace observability limité à Prometheus (ni Grafana, ni Logstash, ni Elasticsearch)."
+            subtitle "Namespace stream321 : Deployments sans état, StatefulSets avec PVC, Services ClusterIP ; Traefik seule entrée. Namespace observability : Prometheus."
             include *
-            exclude "relationship.tag==Violation"
             maxCrossings 0
             labelWidth 20
             at config 100 1920
@@ -184,6 +174,10 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle v
             size brokerPod 1400 140
             line gatewayPod -> mediaPod position 41
             anchor prometheus -> gatewayPod from left to right
+            anchor prometheus -> brokerPod from left 20 to right 85
+            via prometheus -> brokerPod 2160 1600 2160 650
+            anchor prometheus -> ingress from bottom to right
+            via prometheus -> ingress 2440 1970
         }
 
         styles {
