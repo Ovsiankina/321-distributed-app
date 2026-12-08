@@ -1,0 +1,116 @@
+"""Mutation test of scripts/check_architecture.py: each architecture violation is applied alone to a
+temp copy of the real repo, and the lint must exit non-zero. A mutation that exits 0 is a hole in the gate.
+
+Runs under pytest, or standalone: `python scripts/tests/test_mutations.py`.
+"""
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/check_architecture.py"
+IGNORE = shutil.ignore_patterns(".git", ".claude", ".venv", "node_modules", "dist", "__pycache__", ".pytest_cache", "docs", "*.mp4")
+HAS_REPO = (ROOT / "services").is_dir() and (ROOT / "k8s").is_dir() and (ROOT / "docs/api").is_dir()
+
+
+def sub(rel, old, new):
+    def f(root):
+        p = root / rel
+        t = p.read_text()
+        assert old in t, (rel, old)
+        p.write_text(t.replace(old, new, 1))
+    return f
+
+
+def add(rel, text):
+    def f(root):
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text((p.read_text() if p.exists() else "") + text)
+    return f
+
+
+MUTATIONS = {
+ "R1 ingress: /stream routed straight to media": add("k8s/ingress/ingress.yaml",
+   "          - path: /stream\n            pathType: Prefix\n            backend:\n              service:\n                name: media\n                port:\n                  number: 8003\n"),
+ "R1 ingress: catalog Deployment gets hostPort": sub("k8s/apps/catalog.yaml", "containerPort: 8002", "containerPort: 8002\n              hostPort: 8002"),
+ "R1 ingress: kind overlay turns catalog Service into NodePort": add("deploy/kind/kustomization.yaml",
+   "  - target:\n      kind: Service\n      name: catalog\n    patch: |-\n      - op: replace\n        path: /spec/type\n        value: NodePort\n"),
+ "R1 client: SPA fetches a service by host:port": add("frontend/src/lib/direct.ts", "export const thumbs = () => fetch('http://localhost:8002/health')\n"),
+ "R1 client: SPA nginx proxies to catalog": sub("frontend/nginx.conf", "location / {", "location /catalog/ { proxy_pass http://catalog:8002; }\n    location / {"),
+ "R2: media calls catalog with http.client, URL from env": add("services/upload/app/peer.py",
+   "import http.client, os\n\ndef title(video_id):\n    c = http.client.HTTPConnection(os.environ['PEER_HOST'], 8002)\n    c.request('GET', '/api/catalog/videos/' + video_id)\n    return c.getresponse().read()\n"),
+ "R2: auth calls catalog with `import urllib` + urlopen": add("services/auth/app/peer.py",
+   "import os, urllib\n\ndef exists(video_id):\n    return urllib.request.urlopen(os.environ['PEER'] + video_id).status == 200\n"),
+ "R4 k8s: catalog reads Base Auth through a new env name": sub("k8s/apps/catalog.yaml", "            - name: AMQP_USER",
+   "            - name: REPORTING_DATABASE_URL\n              value: mariadb+pymysql://auth:secret@auth-db:3306/auth\n            - name: AMQP_USER"),
+ "R4 k8s: second workload in media.yaml mounts media-videos": add("k8s/apps/media.yaml",
+   "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: thumbnailer\nspec:\n  template:\n    spec:\n      volumes:\n        - name: videos\n          persistentVolumeClaim:\n            claimName: media-videos\n"),
+ "R4 compose: catalog mounts the media volume by name": sub("services/catalog/docker-compose.yml", "volumes:\n  catalog-mariadb-data:",
+   "volumes:\n  media-videos:\n    name: upload_media-videos\n  catalog-mariadb-data:"),
+ "R6: v1 route back in the Gateway": add("services/gateway/app/routers/fallback.py",
+   "\n\n@router.get(\"/api/catalog/videos\")\ndef v1_again():\n    return {}\n"),
+ "R6: service declares v2 with a split prefix": add("services/catalog/app/routers/catalog.py",
+   "\n\nv2 = APIRouter(prefix=\"/api\")\n\n\n@v2.get(\"/v2/catalog/extra\")\ndef extra():\n    return {}\n"),
+ "R7: Gateway forwards every client header": sub("services/gateway/app/proxy.py", "    headers = {\n        name: request.headers[name] for name in _V2_HEADERS if name in request.headers\n    }", "    headers = dict(request.headers)"),
+ "R7: Gateway drops the JWT check on favorites": sub("services/gateway/app/routers/v2.py", 'return await _forward_auth("favorites", request, needs_jwt=True)', 'return await _forward_auth("favorites", request, needs_jwt=False)'),
+ "R8: both services import a shared root package": lambda root: (add("common321/__init__.py", "X = 1\n")(root), add("services/auth/app/shared.py", "import common321\n")(root), add("services/catalog/app/shared.py", "import common321\n")(root)),
+ "BUS: media publishes an undeclared event type": sub("services/upload/app/routers/upload.py", 'await messaging.publish_event("video.uploaded", payload)', 'await messaging.publish_event("video.deleted", payload)'),
+ "BUS: auth consumes from another service's queue": sub("services/auth/app/bus.py", 'QUEUE = "auth.video-events"', 'QUEUE = "catalog.video-uploaded"'),
+ "BUS: catalog ships the MP4 in the message (R5), non-durable queue, auto-ack": sub("services/catalog/app/bus.py", "queue = await channel.declare_queue(QUEUE, durable=True)", "queue = await channel.declare_queue(QUEUE, durable=False)"),
+ "PO: in-memory response cache in the Gateway": add("services/gateway/app/cache.py", "CACHE: dict[str, bytes] = {}\n"),
+ "PO: Grafana Deployment in the kind overlay": add("deploy/kind/grafana.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: grafana\nspec:\n  template:\n    spec:\n      containers:\n        - name: grafana\n          image: grafana/grafana:11\n"),
+ "PO: stream321.logs exchange published by the Gateway": add("services/gateway/app/logbus.py", "async def ship(channel, body):\n    ex = await channel.get_exchange('stream321.logs')\n    await ex.publish(body, routing_key='')\n"),
+ "New microservice services/recommendation": add("services/recommendation/app/main.py", "from fastapi import FastAPI\napp = FastAPI()\n"),
+ "CONTROL: SPA calls /api/catalog (lint must fail)": add("frontend/src/lib/direct.ts", "export const v1 = () => fetch('/api/catalog/videos')\n"),
+}
+
+# The rule that must report each mutation (matched on the mutation name's prefix).
+EXPECT = {
+    "R1 ingress": "R1-ingress", "R1 client": "R1-client", "R2": "R2-no-http", "R4": "R4-one-owner",
+    "R6": "R6-v2-in-gateway", "R7: Gateway forwards": "R7-identity", "R7: Gateway drops": "CONTRACT-openapi",
+    "R8": "R8-no-shared-code", "BUS": "BUS-contract", "PO: in-memory": "PO-no-dropped-tech",
+    "PO: Grafana": "PO-no-dropped-tech", "PO: stream321.logs": "PO-no-dropped-tech",
+    "New microservice": "NO-NEW-SERVICE", "CONTROL": "R1-client",
+}
+
+
+def expected_rule(name):
+    return next(rule for prefix, rule in EXPECT.items() if name.startswith(prefix))
+
+
+def run_mutation(name, work):
+    """Copy the repo to `work`, apply the mutation, return the lint exit code and its output lines."""
+    shutil.copytree(ROOT, work, ignore=IGNORE)
+    shutil.copytree(ROOT / "docs/api", work / "docs/api")  # the OpenAPI contract is the only docs input
+    MUTATIONS[name](work)
+    r = subprocess.run([sys.executable, "scripts/check_architecture.py"], cwd=work, capture_output=True, text=True)
+    return r.returncode, r.stdout.strip().splitlines()
+
+
+try:
+    import pytest
+except ImportError:  # standalone run
+    pytest = None
+
+if pytest:
+    @pytest.mark.skipif(not HAS_REPO, reason="repo root not found")
+    @pytest.mark.parametrize("name", list(MUTATIONS))
+    def test_mutation_is_caught(name, tmp_path):
+        code, out = run_mutation(name, tmp_path / "repo")
+        assert code != 0, f"hole in the lint: {name!r} passes"
+        assert any(line.startswith(expected_rule(name) + " ") for line in out), f"{name!r} not reported by its own rule:\n" + "\n".join(out)
+
+
+if __name__ == "__main__":
+    import tempfile
+    holes = 0
+    for name in MUTATIONS:
+        with tempfile.TemporaryDirectory() as t:
+            code, out = run_mutation(name, Path(t) / "repo")
+        ok = code != 0 and any(line.startswith(expected_rule(name) + " ") for line in out)
+        holes += not ok
+        print(f"{'caught' if ok else 'HOLE  '} | {name} | {(out or [''])[0][:100]}")
+    print(f"{len(MUTATIONS) - holes}/{len(MUTATIONS)} caught by their own rule")
+    sys.exit(1 if holes else 0)
