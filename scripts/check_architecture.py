@@ -14,8 +14,12 @@ SKIP_DIRS = {".git", "node_modules", ".claude", ".venv", "venv", "__pycache__", 
 PORT_OWNER = {"8000": "gateway", "8001": "auth", "8002": "catalog", "8003": "upload"}
 ALIAS = {"media": "upload"}  # k8s calls the upload service "media"
 SERVICES = ["auth", "catalog", "gateway", "media", "upload"]
-HTTP_MODULES = {"httpx", "requests", "aiohttp", "urllib.request"}
-DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "grafana", "cloudflare")
+HTTP_TOP = {"httpx", "requests", "aiohttp", "urllib", "socket"}  # `http.client` is matched separately
+SERVICE_DIRS = {"auth", "catalog", "gateway", "rabbitmq", "upload"}
+WORKLOADS = {"auth", "catalog", "gateway", "media", "spa", "traefik", "auth-db", "catalog-db", "rabbitmq", "prometheus"}
+QUEUE_PREFIX = {"auth": "auth.", "catalog": "catalog.", "upload": "media."}
+APP_DIRS = ("services/*/app/**/*.py",)
+DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "grafana", "cloudflare", r"stream321\.logs")
 ROUTING_KEYS = {"video.uploaded", "video.published", "video.removed", "video.rejected"}
 EXCHANGE = "stream321.events"
 
@@ -66,11 +70,35 @@ def imported_modules(tree):
                 yield n.lineno, f"{n.module}.{a.name}"
 
 
+def bad_http(mod: str) -> bool:
+    return mod.split(".")[0] in HTTP_TOP or mod == "http.client" or mod.startswith("http.client.")
+
+
+def strings(tree):
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str):
+            yield n
+
+
+def nocomment(line: str) -> str:
+    return re.sub(r"(^|\s)#.*", "", line)
+
+
 def r1_client(c: Ctx):
     for p in c.files("frontend/src/**/*"):
+        if p.suffix not in {".ts", ".tsx", ".js", ".jsx", ".vue", ".html", ".css"}:
+            continue
         for i, line in c.lines(p):
             if re.search(r"(?<!\w)/api/(?!v2(?![\w-]))", line):
                 c.add("R1-client", p, i, "SPA calls a non-/api/v2 path")
+            if re.search(r"https?://(?!www\.w3\.org/)|:800[1-3]\b", line):
+                c.add("R1-client", p, i, "SPA names an absolute URL or a service port, only /api/v2 is allowed")
+    nginx = c.root / "frontend/nginx.conf"
+    if nginx.exists():
+        for i, line in c.lines(nginx):
+            m = re.search(r"proxy_pass\s+(\S+?)\s*;", nocomment(line))
+            if m and not re.match(r"https?://gateway(:8000)?(/|$)", m.group(1)):
+                c.add("R1-client", nginx, i, f"nginx proxies to {m.group(1)}, only the Gateway is allowed")
     vite = c.root / "frontend/vite.config.ts"
     if vite.exists():
         text = vite.read_text()
@@ -82,8 +110,8 @@ def r1_client(c: Ctx):
             c.add("R1-client", vite, line, f"/api proxied to {m.group(1)}, expected Gateway :8000")
 
 
-def k8s_docs(c: Ctx):
-    for p in c.files("k8s/**/*.yaml", "k8s/**/*.yml"):
+def k8s_docs(c: Ctx, roots=("k8s", "deploy")):
+    for p in c.files(*(f"{r}/**/*.{e}" for r in roots for e in ("yaml", "yml"))):
         text = p.read_text()
         pos = 0
         for doc in re.split(r"^---\s*$", text, flags=re.M):
@@ -92,7 +120,32 @@ def k8s_docs(c: Ctx):
             pos = at + len(doc)
 
 
+def doc_name(doc: str):
+    m = re.search(r"^\s*name:\s*(\S+)", doc, re.M)
+    return m.group(1) if m else None
+
+
+def k8s_units(c: Ctx):
+    """YAML documents, with each kustomize patch (`- target:`) as its own unit."""
+    for p, doc, base in k8s_docs(c):
+        if not p.name.startswith("kustomization"):
+            yield p, doc, base
+            continue
+        off = 0
+        for part in re.split(r"^(?=\s*- target:)", doc, flags=re.M):
+            yield p, part, base + off
+            off += part.count("\n")
+
+
 def r1_ingress(c: Ctx):
+    for p, unit, base in k8s_units(c):
+        if re.search(r"^kind:\s*Cluster\b", unit, re.M):  # kind-config.yaml maps host ports on purpose
+            continue
+        name = doc_name(unit)
+        for i, line in enumerate(unit.splitlines()):
+            m = re.search(r"\b(hostNetwork:\s*true|hostPort|NodePort|nodePort)\b", nocomment(line))
+            if m and not (m.group(1) == "hostPort" and name == "traefik"):
+                c.add("R1-ingress", p, base + i, f"{m.group(1).split(':')[0]} exposes a workload outside the Ingress")
     for p, doc, base in k8s_docs(c):
         kind = re.search(r"^kind:\s*(\w+)", doc, re.M)
         if not kind:
@@ -108,9 +161,12 @@ def r1_ingress(c: Ctx):
         elif kind.group(1) == "Ingress":
             for m in re.finditer(r"path:\s*(/\S*)(.*?)(?=\n\s*-\s*(?:path:|host:)|\Z)", doc, re.S):
                 svc = re.search(r"service:\s*\n\s*name:\s*(\S+)", m.group(2))
-                if re.match(r"/api(/|$)", m.group(1)) and (not svc or svc.group(1) != "gateway"):
+                if not svc or svc.group(1) not in ("gateway", "spa"):
                     ln = base + doc[: m.start()].count("\n")
-                    c.add("R1-ingress", p, ln, f"{m.group(1)} routed to {svc.group(1) if svc else '?'}, not gateway")
+                    c.add("R1-ingress", p, ln, f"{m.group(1)} routed to {svc.group(1) if svc else '?'}, only gateway and spa are allowed")
+                elif m.group(1).startswith("/api") and svc.group(1) != "gateway":
+                    ln = base + doc[: m.start()].count("\n")
+                    c.add("R1-ingress", p, ln, f"{m.group(1)} routed to {svc.group(1)}, not gateway")
 
 
 def r2_no_http(c: Ctx):
@@ -119,7 +175,7 @@ def r2_no_http(c: Ctx):
         tree = c.py_ast(p)
         if svc != "gateway" and tree:
             for ln, mod in imported_modules(tree):
-                if mod in HTTP_MODULES or mod.split(".")[0] in HTTP_MODULES - {"urllib.request"}:
+                if bad_http(mod):
                     c.add("R2-no-http", p, ln, f"{svc} imports HTTP client {mod}")
     own = lambda s: ALIAS.get(s, s)
     for p in c.files("services/*/app/**/*.py", "services/*/docker-compose*.yml", skip_tests=True):
@@ -138,19 +194,24 @@ def r2_no_http(c: Ctx):
 
 
 def r4_one_owner(c: Ctx):
-    seen: dict[str, tuple[str, Path, int]] = {}
-    for p, doc, base in k8s_docs(c):
-        if "/config/" in "/" + p.relative_to(c.root).as_posix():
+    # owner = the workload (metadata name, `-db` stripped) that uses a PVC claim, DB secret key or *_DATABASE_URL
+    users: dict[str, dict[str, tuple[Path, int]]] = {}
+    for p, doc, base in k8s_docs(c, roots=("k8s",)):
+        if "/config/" in "/" + p.relative_to(c.root).as_posix() or p.name.startswith("kustomization"):
             continue
-        owner = re.sub(r"-db$", "", p.stem)
+        owner = re.sub(r"-db$", "", doc_name(doc) or p.stem)
         for i, line in enumerate(doc.splitlines()):
-            m = re.search(r"claimName:\s*(\S+)|name:\s*(\w+_DATABASE_URL)\b|key:\s*(\w*(?:DB|DATABASE)\w*)\b", line)
-            if not m:
-                continue
-            tok = next(g for g in m.groups() if g)
-            first = seen.setdefault(tok, (owner, p, base + i))
-            if first[0] != owner:
-                c.add("R4-one-owner", p, base + i, f"{tok} also used by {first[0]} ({first[1].relative_to(c.root)}:{first[2]})")
+            code = nocomment(line)
+            for m in re.finditer(r"claimName:\s*(\S+)|name:\s*(\w+_DATABASE_URL)\b|key:\s*(\w*(?:DB|DATABASE)\w*)\b", code):
+                tok = next(g for g in m.groups() if g)
+                users.setdefault(tok, {}).setdefault(owner, (p, base + i))
+            for m in re.finditer(r"\b(\w+)-db\b", code):  # a DB host belongs to the service of the same name
+                if m.group(1) != owner:
+                    c.add("R4-one-owner", p, base + i, f"{m.group(0)} used by workload {owner}")
+    for tok, by in users.items():
+        (first, (fp, fl)), *rest = sorted(by.items(), key=lambda kv: (kv[1][0].as_posix(), kv[1][1]))
+        for owner, (p, ln) in rest:
+            c.add("R4-one-owner", p, ln, f"{tok} also used by {first} ({fp.relative_to(c.root)}:{fl})")
     vols: dict[str, tuple[str, Path]] = {}
     for p in c.files("services/*/docker-compose*.yml"):
         svc = c.service_of(p)
@@ -159,27 +220,31 @@ def r4_one_owner(c: Ctx):
         if not m:
             continue
         for v in re.finditer(r"^  (\S+):\s*\n((?:    .*\n?)*)", m.group(1), re.M):
-            body = v.group(2)
-            if not re.search(r"external:\s*true", body):
-                continue
-            nm = re.search(r"name:\s*(\S+)", body)
-            key = nm.group(1) if nm else v.group(1)
+            nm = re.search(r"name:\s*(\S+)", v.group(2))
+            key = nm.group(1) if nm else f"{svc}_{v.group(1)}"  # compose project = service directory
             if key in vols and vols[key][0] != svc:
                 ln = text[: m.start(1) + v.start()].count("\n") + 1
-                c.add("R4-one-owner", p, ln, f"external volume {key} also in {vols[key][0]} compose")
+                c.add("R4-one-owner", p, ln, f"volume {key} also in {vols[key][0]} compose")
             vols.setdefault(key, (svc, p))
 
 
 def r6_v2_in_gateway(c: Ctx):
-    for p in c.files("services/*/app/**/*.py", skip_tests=True):
+    files = [p for p in c.files(*APP_DIRS, skip_tests=True) if c.service_of(p) != "gateway"]
+    for p in files:
         tree = c.py_ast(p)
-        if c.service_of(p) == "gateway" or not tree:
+        if not tree:
             continue
         for n in ast.walk(tree):  # real route/router declarations, not docstrings
             if isinstance(n, ast.Call):
                 for a in [*n.args, *(k.value for k in n.keywords)]:
                     if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value.startswith("/api/v2"):
                         c.add("R6-v2-in-gateway", p, a.lineno, "/api/v2 route outside services/gateway")
+    for path, m, p, ln, _ in routes_in(c, files):  # router prefix + path, e.g. "/api" + "/v2/x"
+        if path.startswith("/api/v2"):
+            c.add("R6-v2-in-gateway", p, ln, f"{m.upper()} {path} resolves to /api/v2 outside services/gateway")
+    for path, m, p, ln, _ in routes_in(c, c.files("services/gateway/app/**/*.py", skip_tests=True)):
+        if not (path.startswith("/api/v2") or path in ("/health", "/metrics", "/api/{}")):
+            c.add("R6-v2-in-gateway", p, ln, f"gateway route {m.upper()} {path} is outside /api/v2, /health and /metrics")
 
 
 def r8_no_shared_code(c: Ctx):
@@ -199,6 +264,8 @@ def r8_no_shared_code(c: Ctx):
                 top = mod.split(".")[0]
                 if top == "services" or top in others(svc):
                     c.add("R8-no-shared-code", p, ln, f"{svc} imports {mod}")
+                elif (c.root / top / "__init__.py").exists() or (c.root / f"{top}.py").exists():
+                    c.add("R8-no-shared-code", p, ln, f"{svc} imports root-level package {top}")
         for i, line in c.lines(p):
             if re.search(r"sys\.path\.(append|insert)\(.*(\.\.|services)", line):
                 c.add("R8-no-shared-code", p, i, "sys.path hack towards another package")
@@ -208,15 +275,15 @@ def norm(path: str):
     return re.sub(r"\{[^}]*\}", "{}", path)
 
 
-def gateway_routes(c: Ctx):
-    routes = []  # (path, method, file, line)
-    for p in c.files("services/gateway/app/routers/*.py"):
+def routes_in(c: Ctx, files):
+    routes = []  # (path, method, file, line, handler)
+    for p in files:
         tree = c.py_ast(p)
         if not tree:
             continue
         prefixes = {}
         for n in ast.walk(tree):
-            if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call):
+            if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call) and isinstance(n.targets[0], ast.Name):
                 for kw in n.value.keywords:
                     if kw.arg == "prefix" and isinstance(kw.value, ast.Constant):
                         prefixes[n.targets[0].id] = kw.value.value
@@ -238,23 +305,41 @@ def gateway_routes(c: Ctx):
                     continue
                 full = prefixes.get(d.func.value.id, "") + d.args[0].value
                 for m in methods:
-                    routes.append((norm(full), m, p, d.lineno))
+                    routes.append((norm(full), m, p, d.lineno, n))
     return routes
+
+
+def gateway_routes(c: Ctx):
+    return routes_in(c, c.files("services/gateway/app/routers/*.py"))
+
+
+def checks_jwt(fn) -> bool:
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Call):
+            f = n.func
+            if (isinstance(f, ast.Name) and f.id == "require_jwt") or (isinstance(f, ast.Attribute) and f.attr == "require_jwt"):
+                return True
+            if any(k.arg == "needs_jwt" and isinstance(k.value, ast.Constant) and k.value.value is True for k in n.keywords):
+                return True
+    return False
 
 
 def contract_openapi(c: Ctx):
     spec = c.root / "docs/api/gateway.openapi.yaml"
     if not spec.exists():
         return
-    docs, cur = [], None
+    docs, cur, op, secured = [], None, None, set()
     for i, line in c.lines(spec):
         m = re.match(r"^  (/api/v2\S*):\s*$", line)
         if m:
-            cur = (norm(m.group(1)), i)
+            cur, op = (norm(m.group(1)), i), None
         elif re.match(r"^  \S", line) or re.match(r"^\S", line):
             cur = None
         elif cur and (m := re.match(r"^    (get|post|put|patch|delete):\s*$", line)):
             docs.append((cur[0], m.group(1), i))
+            op = (cur[0], m.group(1))
+        elif op and re.match(r"^      security:", line):
+            secured.add(op)
     routes = gateway_routes(c)
     gw = {(r[0], r[1]) for r in routes if r[0].startswith("/api/v2")}
     # shortcut: a catch-all `/x/{path:path}` proxy covers every spec path below `/x/`.
@@ -265,7 +350,7 @@ def contract_openapi(c: Ctx):
         if (path, m) not in gw and not covered:
             c.add("CONTRACT-openapi", spec, i, f"{m.upper()} {path} has no gateway route")
     spec_set = {(p, m) for p, m, _ in docs}
-    for path, m, p, ln in routes:
+    for path, m, p, ln, _ in routes:
         if not path.startswith("/api/v2"):
             continue
         is_catch = path.endswith("/{}") and any(q.startswith(path[:-2]) for q, _ in spec_set)
@@ -274,11 +359,17 @@ def contract_openapi(c: Ctx):
         if (path, m) not in spec_set:
             c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is not in gateway.openapi.yaml")
 
+    for path, m in sorted(secured):  # a security requirement in the spec must be enforced by the handler
+        r = next((x for x in routes if (x[0], x[1]) == (path, m)), None) or next(
+            (x for x in routes if x[0].endswith("/{}") and x[0] != "/api/v2/{}" and x[1] == m and path.startswith(x[0][:-2])), None)
+        if r and not checks_jwt(r[4]):
+            c.add("CONTRACT-openapi", r[2], r[3], f"{m.upper()} {path} requires security in the spec but the handler never checks the JWT")
+
 
 def po_no_dropped_tech(c: Ctx):
     word = re.compile(r"\b(" + "|".join(DROPPED) + r")\b", re.I)
     names = ("requirements*.txt", "package.json", "Dockerfile*", "docker-compose*.yml")
-    for p in c.files(*(f"**/{n}" for n in names), "k8s/**/*.yaml"):
+    for p in c.files(*(f"**/{n}" for n in names), "k8s/**/*.yaml", "deploy/**/*.yaml"):
         if {"scripts", "docs"} & set(p.relative_to(c.root).parts):
             continue
         for i, line in c.lines(p):
@@ -291,14 +382,42 @@ def po_no_dropped_tech(c: Ctx):
         for ln, mod in imported_modules(tree) if tree else ():
             if mod.split(".")[0].lower() in DROPPED:
                 c.add("PO-no-dropped-tech", p, ln, f"imports dropped tech {mod}")
+        for n in strings(tree) if tree else ():
+            if "stream321.logs" in n.value:
+                c.add("PO-no-dropped-tech", p, n.lineno, "dropped stream321.logs exchange")
+    for p in c.files("services/gateway/app/**/*.py", skip_tests=True):  # no Gateway cache (Redis was dropped)
+        tree = c.py_ast(p)
+        for n in ast.walk(tree) if tree else ():
+            hit = None
+            if isinstance(n, ast.Name) and n.id == "lru_cache":
+                hit = "lru_cache"
+            elif isinstance(n, ast.Attribute) and n.attr in ("lru_cache", "cache") and isinstance(n.value, ast.Name) and n.value.id == "functools":
+                hit = f"functools.{n.attr}"
+            elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                hit = next((m for _, m in imported_modules(ast.Module([n], []))
+                           if m.split(".")[0] == "cachetools" or m in ("functools.lru_cache", "functools.cache")), None)
+            elif isinstance(n, (ast.Assign, ast.AnnAssign)):
+                tg = n.targets if isinstance(n, ast.Assign) else [n.target]
+                hit = next((t.id for t in tg if isinstance(t, ast.Name) and re.match(r"(?i)_*cache", t.id)), None)
+            if hit:
+                c.add("PO-no-dropped-tech", p, n.lineno, f"gateway cache ({hit}), caching was dropped")
 
 
 def bus_contract(c: Ctx):
-    # shortcut: only string literals are checked; `routing_key=kind` variables are not traced.
-    for p in c.files("services/*/app/**/*.py", skip_tests=True):
+    # shortcut: string literals only; a type built at run time (f-string, concatenation) is not traced.
+    for p in c.files(*APP_DIRS, skip_tests=True):
         tree = c.py_ast(p)
         if not tree:
             continue
+        svc = c.service_of(p)
+        own = QUEUE_PREFIX.get(svc, f"{svc}.")
+        consts = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+                  for t in n.targets if isinstance(t, ast.Name)}
+        for n in strings(tree):
+            if re.fullmatch(r"video\.[\w.-]+", n.value) and n.value not in ROUTING_KEYS:
+                c.add("BUS-contract", p, n.lineno, f"event type {n.value!r} not in the bus contract")
+            if re.fullmatch(r"(auth|catalog|media)\.[a-z]+(?:-[a-z]+)+", n.value) and not n.value.startswith(own):
+                c.add("BUS-contract", p, n.lineno, f"queue {n.value!r} belongs to another service")
         for n in ast.walk(tree):
             if not isinstance(n, ast.Call):
                 continue
@@ -309,10 +428,70 @@ def bus_contract(c: Ctx):
             for k in keys:
                 if isinstance(k, ast.Constant) and isinstance(k.value, str) and k.value not in ROUTING_KEYS:
                     c.add("BUS-contract", p, k.lineno, f"routing key {k.value!r} not in the bus contract")
+            if fn in ("declare_queue", "declare_exchange"):
+                d = next((k.value for k in n.keywords if k.arg == "durable"), None)
+                if not (isinstance(d, ast.Constant) and d.value is True):
+                    c.add("BUS-contract", p, n.lineno, f"{fn} must pass durable=True")
+            if fn == "declare_queue":
+                q = n.args[0] if n.args else next((k.value for k in n.keywords if k.arg == "name"), None)
+                q = consts.get(q.id) if isinstance(q, ast.Name) else getattr(q, "value", None)
+                if isinstance(q, str) and not q.startswith(own):
+                    c.add("BUS-contract", p, n.lineno, f"queue {q!r} must start with {own!r}")
             if fn == "declare_exchange":
                 ex = n.args[0] if n.args else next((k.value for k in n.keywords if k.arg == "name"), None)
                 if isinstance(ex, ast.Constant) and ex.value != EXCHANGE:
                     c.add("BUS-contract", p, ex.lineno, f"exchange {ex.value!r}, expected {EXCHANGE}")
+
+
+def no_new_service(c: Ctx):
+    services = c.root / "services"
+    for d in sorted(services.iterdir()) if services.is_dir() else ():
+        if d.is_dir() and not d.name.startswith((".", "__")) and d.name not in SERVICE_DIRS:
+            c.add("NO-NEW-SERVICE", d, 1, f"services/{d.name} is not an allowed service")
+    for p, doc, base in k8s_docs(c):
+        kind = re.search(r"^kind:\s*(\w+)", doc, re.M)
+        name = doc_name(doc)
+        if kind and kind.group(1) in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod") and name not in WORKLOADS:
+            c.add("NO-NEW-SERVICE", p, base, f"{kind.group(1)} {name} is not an allowed workload")
+
+
+def r5_no_video_on_bus(c: Ctx):
+    # shortcut: payload keys only; bytes read from an .mp4 and sent under another key are not traced.
+    for p in c.files(*APP_DIRS, skip_tests=True):
+        tree = c.py_ast(p)
+        for n in ast.walk(tree) if tree else ():
+            keys = [(k.value, k.lineno) for k in getattr(n, "keys", []) if isinstance(k, ast.Constant)]
+            if isinstance(n, ast.Call):
+                keys += [(k.arg, n.lineno) for k in n.keywords]
+            for key, ln in keys:
+                if key in ("file", "video_bytes"):
+                    c.add("R5-no-video-on-bus", p, ln, f"{key!r} key: video files must not travel on the bus")
+
+
+def r7_identity(c: Ctx):
+    auth_flow = "services/auth/app/routers/auth.py"  # login/me read the bearer token themselves
+    for p in c.files(*APP_DIRS, skip_tests=True):
+        if c.service_of(p) == "gateway" or p.relative_to(c.root).as_posix() == auth_flow:
+            continue
+        tree = c.py_ast(p)
+        for n in ast.walk(tree) if tree else ():
+            name = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else n.name if isinstance(n, ast.alias) \
+                else n.arg if isinstance(n, ast.arg) else n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else ""
+            if name.lower() == "authorization" or name in ("HTTPBearer", "HTTPAuthorizationCredentials", "OAuth2PasswordBearer", "HTTPBasic"):
+                c.add("R7-identity", p, getattr(n, "lineno", 1), f"{c.service_of(p)} reads the Authorization header, only the Gateway does")
+    for p in c.files("services/gateway/app/**/*.py", skip_tests=True):  # forward a whitelist, never every client header
+        for i, line in c.lines(p):
+            if re.search(r"dict\(\s*request\.headers|\*\*\s*request\.headers|request\.headers\.(items|raw|keys|multi_items|copy)\b", line):
+                c.add("R7-identity", p, i, "gateway forwards client headers wholesale")
+
+
+def r9_dockerfiles(c: Ctx):
+    dirs = [d.parent.parent for d in c.files("services/*/app/__init__.py", "services/*/app/main.py")]
+    if (c.root / "frontend/package.json").exists():
+        dirs.append(c.root / "frontend")
+    for d in sorted(set(dirs)):
+        if not (d / "Dockerfile").exists():
+            c.add("R9-dockerfile", d, 1, f"{d.relative_to(c.root)} has no Dockerfile")
 
 
 RULES = {
@@ -321,7 +500,11 @@ RULES = {
     "R2-no-http": r2_no_http,
     "R4-one-owner": r4_one_owner,
     "R6-v2-in-gateway": r6_v2_in_gateway,
+    "R5-no-video-on-bus": r5_no_video_on_bus,
+    "R7-identity": r7_identity,
     "R8-no-shared-code": r8_no_shared_code,
+    "R9-dockerfile": r9_dockerfiles,
+    "NO-NEW-SERVICE": no_new_service,
     "CONTRACT-openapi": contract_openapi,
     "PO-no-dropped-tech": po_no_dropped_tech,
     "BUS-contract": bus_contract,

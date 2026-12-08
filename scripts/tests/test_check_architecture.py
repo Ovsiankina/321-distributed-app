@@ -244,7 +244,7 @@ def test_po_dropped_tech_import(tmp_path):
 
 
 BUS = """async def f(ch, exchange, queue):
-    ex = await ch.declare_exchange("{ex}", 1)
+    ex = await ch.declare_exchange("{ex}", 1, durable=True)
     await queue.bind(ex, routing_key="{key}")
     await ex.publish(m, routing_key="{key}")
 """
@@ -276,3 +276,223 @@ def test_cli_exit_codes_and_output(tmp_path):
     r = subprocess.run([sys.executable, str(script), "--root", str(tmp_path), "--rule", "BUS-contract"],
                        capture_output=True, text=True)
     assert (r.returncode, r.stdout) == (0, "")
+
+
+# --- hardened checks: each has a violating fake repo and a clean one ---
+
+
+def test_r1_host_exposure(tmp_path):
+    dep = "kind: Deployment\nmetadata:\n  name: {n}\nspec:\n  ports:\n    - containerPort: 80\n      hostPort: 80\n"
+    bad_and_good(
+        tmp_path, "R1-ingress",
+        {"k8s/c.yaml": dep.format(n="catalog")},
+        {"k8s/t.yaml": dep.format(n="traefik"), "k8s/kind-config.yaml": "kind: Cluster\nnodes:\n  - hostPort: 80\n"},
+    )
+    assert check(tmp_path / "net", "R1-ingress", {"k8s/c.yaml": "kind: Deployment\nmetadata:\n  name: c\nspec:\n  hostNetwork: true\n"})
+    patch = "patches:\n  - target:\n      kind: Service\n      name: catalog\n    patch: |-\n      - value: NodePort\n"
+    assert check(tmp_path / "np", "R1-ingress", {"deploy/kind/kustomization.yaml": patch})
+
+
+def test_r1_ingress_backend_allowlist(tmp_path):
+    ing = INGRESS.replace("          - path: /\n", "          - path: /stream\n            backend:\n              service:\n                name: media\n          - path: /\n")
+    bad_and_good(
+        tmp_path, "R1-ingress",
+        {"deploy/kind/i.yaml": ing.format(svc="gateway")},
+        {"deploy/kind/i.yaml": INGRESS.format(svc="gateway")},
+    )
+
+
+def test_r1_client_absolute_url_and_port(tmp_path):
+    ok = {"frontend/vite.config.ts": VITE_OK, "frontend/src/assets/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>'}
+    for i, bad in enumerate(["fetch('http://localhost:8002/health')", "const u = 'https://cdn.example/x.js'", "const p = ':8003'"]):
+        assert check(tmp_path / f"b{i}", "R1-client", {**ok, "frontend/src/a.ts": bad}), bad
+    assert check(tmp_path / "good", "R1-client", {**ok, "frontend/src/a.ts": "fetch('/api/v2/catalog/videos')"}) == []
+
+
+def test_r1_client_nginx_proxy_pass(tmp_path):
+    conf = "server {{\n  location /x/ {{ proxy_pass {t}; }}\n}}\n"
+    bad_and_good(
+        tmp_path, "R1-client",
+        {"frontend/nginx.conf": conf.format(t="http://catalog:8002")},
+        {"frontend/nginx.conf": conf.format(t="http://gateway:8000") + "# proxy_pass http://catalog;\n"},
+    )
+
+
+@pytest.mark.parametrize("code", [
+    "import http.client\n", "from http import client\n", "import urllib\n", "import urllib.parse\n",
+    "import socket\n", "import httpx\n", "import requests\n", "import aiohttp\n",
+])
+def test_r2_forbidden_imports(tmp_path, code):
+    bad_and_good(
+        tmp_path, "R2-no-http",
+        {"services/upload/app/x.py": code},
+        {"services/upload/app/x.py": "import http\nimport json\n", "services/gateway/app/g.py": code,
+         "services/upload/tests/test_x.py": code},
+    )
+
+
+def test_r4_db_host_belongs_to_its_service(tmp_path):
+    cat = "kind: Deployment\nmetadata:\n  name: catalog\nspec:\n  env:\n    - value: mariadb://{h}:3306/x\n"
+    bad_and_good(
+        tmp_path, "R4-one-owner",
+        {"k8s/apps/catalog.yaml": cat.format(h="auth-db")},
+        {"k8s/apps/catalog.yaml": cat.format(h="catalog-db")},
+    )
+
+
+def test_r4_pvc_second_workload_in_one_file(tmp_path):
+    wl = "---\nkind: Deployment\nmetadata:\n  name: {n}\nspec:\n  volumes:\n    - persistentVolumeClaim:\n        claimName: media-videos\n"
+    bad_and_good(
+        tmp_path, "R4-one-owner",
+        {"k8s/apps/media.yaml": wl.format(n="media") + wl.format(n="thumbnailer")},
+        {"k8s/apps/media.yaml": wl.format(n="media") + wl.format(n="media")},
+    )
+
+
+def test_r4_compose_volume_matches_on_resolved_name(tmp_path):
+    vol = "volumes:\n  {k}:\n    name: {n}\n"
+    bad_and_good(
+        tmp_path, "R4-one-owner",
+        {"services/upload/docker-compose.yml": vol.format(k="a", n="shared"), "services/catalog/docker-compose.yml": vol.format(k="b", n="shared")},
+        {"services/upload/docker-compose.yml": "volumes:\n  data:\n", "services/catalog/docker-compose.yml": "volumes:\n  data:\n"},
+    )
+    assert check(tmp_path / "prefixed", "R4-one-owner", {
+        "services/upload/docker-compose.yml": "volumes:\n  media:\n",
+        "services/catalog/docker-compose.yml": "volumes:\n  media:\n    name: upload_media\n"})
+
+
+def test_r6_gateway_routes_stay_under_v2(tmp_path):
+    gw = 'router = APIRouter(prefix="/api/v2")\n\n@router.get("/x")\ndef a(): ...\n\n@router.get("/health")\ndef h(): ...\n'
+    v1 = 'r2 = APIRouter()\n\n@r2.get("/api/catalog/videos")\ndef old(): ...\n'
+    ok = '\n@router.api_route("/api/{path:path}", methods=["GET"])\ndef fb(path): ...\n'
+    bad_and_good(
+        tmp_path, "R6-v2-in-gateway",
+        {"services/gateway/app/routers/f.py": gw + v1},
+        {"services/gateway/app/routers/f.py": gw + ok},
+    )
+
+
+def test_r6_split_prefix_outside_gateway(tmp_path):
+    bad_and_good(
+        tmp_path, "R6-v2-in-gateway",
+        {"services/catalog/app/r.py": 'v2 = APIRouter(prefix="/api")\n\n@v2.get("/v2/x")\ndef f(): ...\n'},
+        {"services/catalog/app/r.py": 'r = APIRouter(prefix="/api")\n\n@r.get("/catalog/x")\ndef f(): ...\n'},
+    )
+
+
+def test_contract_secured_operation_needs_jwt(tmp_path):
+    spec = "paths:\n  /api/v2/auth/me:\n    get:\n      security:\n        - bearer: []\n"
+    py = 'router = APIRouter(prefix="/api/v2")\n\n@router.get("/auth/me")\nasync def me(request):\n    {body}\n'
+    bad = {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": py.format(body='return await fwd("me", needs_jwt=False)')}
+    good = {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": py.format(body='return await fwd("me", needs_jwt=True)')}
+    bad_and_good(tmp_path, "CONTRACT-openapi", bad, good)
+    assert check(tmp_path / "direct", "CONTRACT-openapi", {**good, "services/gateway/app/routers/v2.py": py.format(body="require_jwt(request)")}) == []
+
+
+def test_r8_root_level_package(tmp_path):
+    bad_and_good(
+        tmp_path, "R8-no-shared-code",
+        {"common321/__init__.py": "", "services/auth/app/x.py": "import common321\n"},
+        {"common321/__init__.py": "", "services/auth/app/x.py": "import json\n"},
+    )
+
+
+def test_bus_event_type_through_a_variable(tmp_path):
+    src = 'kind = "{k}"\nawait publish_event(kind, {{}})\n'
+    bad_and_good(
+        tmp_path, "BUS-contract",
+        {"services/upload/app/x.py": src.format(k="video.deleted")},
+        {"services/upload/app/x.py": src.format(k="video.uploaded")},
+    )
+
+
+def test_bus_queue_belongs_to_its_service(tmp_path):
+    src = 'QUEUE = "{q}"\nq = await ch.declare_queue(QUEUE, durable=True)\n'
+    bad_and_good(
+        tmp_path, "BUS-contract",
+        {"services/auth/app/b.py": src.format(q="catalog.video-uploaded")},
+        {"services/auth/app/b.py": src.format(q="auth.video-events"), "services/upload/app/b.py": src.format(q="media.video-rejected")},
+    )
+    assert check(tmp_path / "lit", "BUS-contract", {"services/auth/app/b.py": 'x = "media.video-rejected"\n'})
+
+
+@pytest.mark.parametrize("call", ["declare_queue(Q)", "declare_queue(Q, durable=False)", 'declare_exchange("stream321.events", 1)'])
+def test_bus_durable_required(tmp_path, call):
+    bad_and_good(
+        tmp_path, "BUS-contract",
+        {"services/auth/app/b.py": f'Q = "auth.q-x"\nawait ch.{call}\n'},
+        {"services/auth/app/b.py": f'Q = "auth.q-x"\nawait ch.{call[:-1]}, durable=True)\n' if "durable" not in call else
+         'Q = "auth.q-x"\nawait ch.declare_queue(Q, durable=True)\n'},
+    )
+
+
+def test_po_deploy_dir_and_logs_exchange(tmp_path):
+    bad_and_good(
+        tmp_path, "PO-no-dropped-tech",
+        {"deploy/kind/g.yaml": "image: grafana/grafana:11\n"},
+        {"deploy/kind/g.yaml": "image: prom/prometheus\n"},
+    )
+    assert check(tmp_path / "logs", "PO-no-dropped-tech", {"services/auth/app/x.py": "ex = get_exchange('stream321.logs')\n"})
+
+
+@pytest.mark.parametrize("code", [
+    "CACHE: dict = {}\n", "_cache = {}\n", "from functools import lru_cache\n", "import functools\n@functools.cache\ndef f(): ...\n",
+    "import cachetools\n",
+])
+def test_po_gateway_cache(tmp_path, code):
+    bad_and_good(
+        tmp_path, "PO-no-dropped-tech",
+        {"services/gateway/app/x.py": code},
+        {"services/gateway/app/x.py": "headers = {'Cache-Control': 'no-store'}\n", "services/catalog/app/x.py": code},
+    )
+
+
+def test_no_new_service(tmp_path):
+    wl = "kind: Deployment\nmetadata:\n  name: {n}\n"
+    bad_and_good(
+        tmp_path / "dir", "NO-NEW-SERVICE",
+        {"services/recommendation/app/main.py": ""},
+        {"services/auth/app/main.py": "", "services/rabbitmq/docker-compose.yml": ""},
+    )
+    bad_and_good(
+        tmp_path / "wl", "NO-NEW-SERVICE",
+        {"deploy/kind/g.yaml": wl.format(n="grafana")},
+        {"k8s/apps/media.yaml": wl.format(n="media")},
+    )
+
+
+def test_r5_no_video_key_in_payload(tmp_path):
+    bad_and_good(
+        tmp_path, "R5-no-video-on-bus",
+        {"services/upload/app/x.py": 'await publish_event("video.uploaded", {"video_id": v, "file": data})\n'},
+        {"services/upload/app/x.py": 'await publish_event("video.uploaded", {"video_id": v, "title": t})\n'},
+    )
+    assert check(tmp_path / "kw", "R5-no-video-on-bus", {"services/upload/app/x.py": "publish(video_bytes=b)\n"})
+
+
+def test_r7_authorization_header_outside_gateway(tmp_path):
+    bad_and_good(
+        tmp_path, "R7-identity",
+        {"services/catalog/app/x.py": 'tok = request.headers.get("Authorization")\n'},
+        {"services/catalog/app/x.py": 'uid = request.headers.get("x-user-id")\n',
+         "services/gateway/app/auth.py": 'h = request.headers.get("authorization")\n',
+         "services/auth/app/routers/auth.py": "from fastapi.security import HTTPBearer\n_b = HTTPBearer()\n"},
+    )
+    assert check(tmp_path / "auth", "R7-identity", {"services/auth/app/other.py": "from fastapi.security import HTTPBearer\n"})
+
+
+def test_r7_gateway_forwards_a_whitelist(tmp_path):
+    bad_and_good(
+        tmp_path, "R7-identity",
+        {"services/gateway/app/proxy.py": "headers = dict(request.headers)\n"},
+        {"services/gateway/app/proxy.py": "headers = {n: request.headers[n] for n in KEEP if n in request.headers}\n"},
+    )
+
+
+def test_r9_dockerfiles(tmp_path):
+    bad_and_good(
+        tmp_path, "R9-dockerfile",
+        {"services/auth/app/main.py": "", "services/auth/Dockerfile": "", "services/catalog/app/main.py": "", "frontend/package.json": "{}"},
+        {"services/auth/app/main.py": "", "services/auth/Dockerfile": "", "frontend/package.json": "{}", "frontend/Dockerfile": "",
+         "services/rabbitmq/docker-compose.yml": ""},
+    )
