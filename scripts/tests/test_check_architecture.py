@@ -570,6 +570,14 @@ JWT_CASES = {
     "helper flag of any name, true": dict(pre="def fwd(r, secure):\n    return require_jwt(r) if secure else None", body="    return fwd(request, secure=True)"),
     "except that returns an error helper": dict(pre="def _problem(exc):\n    return JSONResponse({}, status_code=exc.status_code)", body="    try:\n        require_jwt(request)\n    except HTTPException as exc:\n        return _problem(exc)\n    return 1"),
     "helper flag defaulting to true": dict(pre="def fwd(r, strict=True):\n    return require_jwt(r) if strict else None", body="    return fwd(request)"),
+    "except that returns a two-level error helper": dict(
+        pre="def _problem(s):\n    return JSONResponse({}, status_code=s)\ndef _unauth():\n    return _problem(401)",
+        body="    try:\n        require_jwt(request)\n    except HTTPException:\n        return _unauth()\n    return 1"),
+    "except that calls a raising helper": dict(
+        pre="def _reject(exc):\n    raise HTTPException(status_code=exc.status_code, headers={})",
+        body="    try:\n        require_jwt(request)\n    except HTTPException as exc:\n        _reject(exc)\n    return 1"),
+    "check in one branch, error in the other": dict(body="    if request.method != 'X':\n        require_jwt(request)\n    else:\n        raise HTTPException(401)\n    return 1"),
+    "local flag assigned true": dict(pre="def fwd(r, secure):\n    return require_jwt(r) if secure else None", body="    secure = True\n    return fwd(request, secure=secure)"),
 }
 JWT_BAD = {
     "unused nested def": dict(body="    def _u(i: dict = Depends(require_jwt)):\n        return i\n    return 1"),
@@ -582,6 +590,12 @@ JWT_BAD = {
     "flag from a module constant set to false": dict(pre="OFF = False\ndef fwd(r, secure):\n    return require_jwt(r) if secure else None", body="    return fwd(request, secure=OFF)"),
     "suppress(HTTPException)": dict(pre="import contextlib", body="    with contextlib.suppress(HTTPException):\n        require_jwt(request)\n    return 1"),
     "after the return": dict(body="    return 1\n    require_jwt(request)"),
+    "conditional re-raise": dict(body="    try:\n        require_jwt(request)\n    except HTTPException as e:\n        if e.status_code > 500:\n            raise\n    return 1"),
+    "optional auth, if": dict(body="    if 'authorization' in request.headers:\n        require_jwt(request)\n    return 1"),
+    "optional auth, ternary": dict(body="    i = require_jwt(request) if request.headers.get('authorization') else None\n    return 1"),
+    "optional auth, and": dict(body="    request.headers.get('authorization') and require_jwt(request)\n    return 1"),
+    "local flag assigned false": dict(pre="def fwd(r, secure):\n    return require_jwt(r) if secure else None", body="    protect = False\n    return fwd(request, secure=protect)"),
+    "flag from config.X set to false": dict(pre="def fwd(r, secure):\n    return require_jwt(r) if secure else None\nNEEDS_JWT = False", body="    return fwd(request, secure=config.NEEDS_JWT)"),
     "except that forwards": dict(pre="async def fwd(r): ...", body="    try:\n        require_jwt(request)\n    except HTTPException:\n        return await fwd(request)\n    return 1"),
     "except that continues": dict(body="    try:\n        require_jwt(request)\n    except HTTPException:\n        log()\n    return 1"),
 }
@@ -642,6 +656,28 @@ def test_contract_earlier_catch_all_shadows_specific_route(tmp_path):
     head = 'router = APIRouter(prefix="/api/v2")\n\n'
     f = lambda body: {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": head + body}
     bad_and_good(tmp_path, "CONTRACT-openapi", f(catch + me), f(me + catch))
+
+
+def test_contract_single_segment_param_does_not_shadow_deeper_spec_route(tmp_path):
+    spec = "paths:\n  /api/v2/c/v/{id}:\n    get:\n      x: 1\n  /api/v2/c/v/{id}/t:\n    get:\n      x: 1\n"
+    head = 'router = APIRouter(prefix="/api/v2")\n\n'
+    one = '@router.get("/c/v/{id}")\nasync def a(id): ...\n\n'
+    deep = '@router.get("/c/v/{id}/t")\nasync def b(id): ...\n'
+    f = lambda body: {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": head + body}
+    bad = one.replace("{id}", "{id:path}") + deep
+    bad_and_good(tmp_path, "CONTRACT-openapi", f(bad), f(one + deep))
+
+
+def test_contract_catch_all_in_a_router_included_first_shadows(tmp_path):
+    spec = "paths:\n  /api/v2/auth/me:\n    get:\n      x: 1\n"
+    mk = lambda name, route: f'from fastapi import APIRouter\nrouter = APIRouter(prefix="/api/v2")\n\n@router.get("{route}")\nasync def {name}(): ...\n'
+    main = "from .routers import open, v2\napp.include_router({0}.router)\napp.include_router({1}.router)\n"
+    f = lambda order: {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/open.py": mk("a", "/auth/{path:path}"),
+                       "services/gateway/app/routers/v2.py": mk("me", "/auth/me"), "services/gateway/app/main.py": main.format(*order)}
+    bad_and_good(tmp_path, "CONTRACT-openapi", f(("open", "v2")), f(("v2", "open")))
+    root = f(("open", "v2"))  # the 404 fallback `/api/v2/{path:path}` of another router, included first, is not a shadow
+    root["services/gateway/app/routers/open.py"] = mk("a", "/{path:path}")
+    assert check(tmp_path / "root", "CONTRACT-openapi", root) == []
 
 
 def test_contract_router_mounted_by_alias_and_constant(tmp_path):

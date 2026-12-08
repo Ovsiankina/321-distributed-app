@@ -40,6 +40,7 @@ V2, GMAIN = "services/gateway/app/routers/v2.py", "services/gateway/app/main.py"
 CATR, CMAIN = "services/catalog/app/routers/catalog.py", "services/catalog/app/main.py"
 HELPER = "    identity = require_jwt(request) if needs_jwt else None\n"
 CATCH_ALL = '@router.api_route("/catalog/{path:path}"'
+TRY = lambda handler: sub(V2, HELPER, "    try:\n        identity = require_jwt(request) if needs_jwt else None\n    except HTTPException as exc:\n" + handler)
 
 MUTATIONS = {
  "R1 ingress: /stream routed straight to media": add("k8s/ingress/ingress.yaml",
@@ -240,6 +241,17 @@ MUTATIONS = {
  "R7: Gateway helper gate flag read from a module constant set to False": both(
    sub(V2, 'router = APIRouter(prefix="/api/v2", tags=["v2"])', 'router = APIRouter(prefix="/api/v2", tags=["v2"])\n_ME_NEEDS_JWT = False'),
    sub(V2, '_forward_auth("me", request, needs_jwt=True)', '_forward_auth("me", request, needs_jwt=_ME_NEEDS_JWT)')),
+ "R7: Gateway helper conditional re-raise swallows the 401": TRY("        if exc.status_code >= 500:\n            raise\n        identity = None\n"),
+ "R7: Gateway helper optional auth, require_jwt only when an Authorization header is sent":
+   sub(V2, HELPER, '    identity = require_jwt(request) if needs_jwt and "authorization" in request.headers else None\n'),
+ "R7: Gateway helper gate flag read from another module's constant": both(
+   add("services/gateway/app/config.py", "\n\nAUTH_ME_NEEDS_JWT = False\n"),
+   sub(V2, '_forward_auth("me", request, needs_jwt=True)', '_forward_auth("me", request, needs_jwt=config.AUTH_ME_NEEDS_JWT)')),
+ "R7: Gateway helper gate flag read from a local constant": sub(V2, "    return await _forward_auth(\"me\", request, needs_jwt=True)", "    protect = False\n    return await _forward_auth(\"me\", request, needs_jwt=protect)"),
+ "CONTRACT: shadowed secured /auth/me by an unprotected catch-all in another router file included first": both(
+   add("services/gateway/app/routers/open.py", 'from fastapi import APIRouter, Request\n\nfrom .. import config\nfrom ..proxy import forward_v2\n\nrouter = APIRouter(prefix="/api/v2")\n\n\n@router.get("/auth/{path:path}")\nasync def auth_any(path: str, request: Request):\n    return await forward_v2(request, upstream_base=config.auth_upstream_base(), path_prefix="/api/auth/", path_suffix=path, timeout_seconds=config.auth_timeout_seconds())\n'),
+   sub(GMAIN, "from .routers import fallback, v2", "from .routers import fallback, open, v2"),
+   sub(GMAIN, "app.include_router(v2.router)", "app.include_router(open.router)\napp.include_router(v2.router)")),
  "CONTRACT: shadowed secured /auth/me by an earlier catch-all": sub(V2, '@router.post("/auth/register")', '@router.api_route("/auth/{path:path}", methods=["GET"])\nasync def auth_any_v2(path: str, request: Request):\n    return await _forward_auth(path, request, needs_jwt=False)\n\n\n@router.post("/auth/register")'),
  "CONTRACT: unspecified route mounted by imported name": lambda root: (
      add("services/gateway/app/routers/extra.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get(\"/admin/users\")\ndef users():\n    return []\n")(root),
