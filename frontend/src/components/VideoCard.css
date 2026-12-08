@@ -33,6 +33,11 @@
 }
 
 .video-card-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: calc(2.6em + 10px); /* two lines plus the top padding (border-box) */
   margin: 0;
   padding: 10px 12px 0;
   font-size: 15px;
@@ -51,16 +56,29 @@
 }
 
 .video-card-tags {
+  /* Two rows at most whatever the tag count, so every card in a grid row keeps the same height. */
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   gap: 6px;
+  height: calc(2 * (1.12rem + 8px) + 6px);
+  overflow: hidden;
   margin-top: 8px;
   padding: 0 12px;
 }
 
 .video-card-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 3px 10px;
   border: 1px solid var(--line);
   border-radius: 999px;
   font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.video-card-tag-more {
+  color: var(--muted);
 }
