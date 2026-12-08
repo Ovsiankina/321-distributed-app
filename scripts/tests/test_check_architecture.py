@@ -72,6 +72,14 @@ spec:
 """
 
 
+def test_r1_client_stripper_and_new_url(tmp_path):
+    bad = "const trim = (s: string) => s.replace(/\\/*$/, '')\nexport const v1 = () => fetch(trim('/api/catalog/videos'))\n"
+    parse_only = "export const startAt = (href: string) => Number(new URL(href, 'https://placeholder.invalid').searchParams.get('t') ?? 0)\n"
+    jsx = "export const Hint = () => (\n  <p>Aujourd'hui, rien. {/* en dev : http://localhost:5173 */}</p>\n)\n"
+    bad_and_good(tmp_path, "R1-client", {"frontend/src/a.ts": bad, "frontend/vite.config.ts": VITE_OK},
+                 {"frontend/src/a.ts": parse_only, "frontend/src/H.tsx": jsx, "frontend/vite.config.ts": VITE_OK})
+
+
 def test_r1_ingress_loadbalancer_and_nodeport(tmp_path):
     good = {
         "k8s/traefik.yaml": SVC.format(n="traefik", t="LoadBalancer") + "---\n" + SVC.format(n="gateway", t="ClusterIP"),

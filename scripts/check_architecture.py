@@ -96,6 +96,8 @@ def nocomment(line: str) -> str:
 
 _R1_SINK = r"""\b(?:fetch|EventSource|WebSocket|loadSource|axios\.?\w*)\(|\bsrc\s*=\s*\{?|\.open\(\s*['"`]\w+['"`]\s*,"""
 
+_R1_NEWURL = r"""\bnew\s+URL\([^()]*(?:\([^()]*\))*[^()]*,\s*['"`](?:https?|wss?)://"""
+
 
 def _strip_comments(text: str, line_comments: bool) -> str:
     """Blank out `/* */` (and `//`) comments, keeping strings and line numbers."""
@@ -109,6 +111,14 @@ def _strip_comments(text: str, line_comments: bool) -> str:
                 i += 1
             elif ch == q or (ch == "\n" and q != "`"):
                 q = None
+        elif ch == "/" and line_comments and two not in ("/*", "//") and re.search(r"(^|[(,=:\[!&|?{};+\-*%<>~^])\s*$", text[max(0, text.rfind("\n", 0, i)) : i]) and (
+            rx := re.match(r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/", text[i:])
+        ):  # shortcut: regex literal after an operator; `a / b / c` after an operand is not matched
+            out.append(rx.group())
+            i += len(rx.group())
+            continue
+        elif ch in "'\"" and not re.match(rf"{ch}(?:\\.|[^{ch}\\\n])*{ch}", text[i:]):
+            out.append(ch)  # an apostrophe in JSX text: no closing quote on the line, not a string
         elif two == "/*":
             j = text.find("*/", i + 2)
             j = len(text) if j < 0 else j + 2
@@ -140,10 +150,7 @@ def r1_client(c: Ctx):
             if re.search(r"""['"`]//[\w$-]""", line) or re.search(r":800[0-3]\b", line) or re.search(
                 # a bare scheme or `}//` followed by a host that is not location.host: the origin is built in code
                 r"""['"`](?:(?:https?|wss?):)?//['"`]\s*\+(?!\s*(?:window\.)?location\.host)|\}//\$\{(?!(?:window\.)?location\.host)""", line
-            ) or (not is_test and re.search(
-                # `new URL(path, 'https://origin')` builds an absolute origin
-                r"""\bnew\s+URL\([^()]*(?:\([^()]*\))*[^()]*,\s*['"`](?:https?|wss?)://""", line
-            )) or any(
+            ) or any(
                 # shortcut: a link kept in a variable is allowed; a loaded one is caught by loader or host; vitest files may name localhost
                 not m.group(1).startswith(("www.w3.org/", "${location.", "${window.location.")) and (
                     re.search(_R1_SINK + r"\s*['\"`]$", line[: m.start()])
@@ -161,6 +168,11 @@ def r1_client(c: Ctx):
             m = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)(?:\s*:[^=]+)?\s*=\s*['\"`](?:(?:https?|wss?):)?//", line) or re.search(
                 r"(\w+)\s*:\s*['\"`](?:(?:https?|wss?):)?//", line
             )
+            nu = not is_test and re.search(_R1_NEWURL, line)  # parse-only `new URL(x, base)` is fine: only a sink makes it a call
+            if nu:
+                m = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)(?:\s*:[^=]+)?\s*=\s*new\s+URL\(", line)
+                if not m and re.search(_R1_SINK, line):
+                    c.add("R1-client", p, i, "SPA names an absolute URL or a service port, only /api/v2 is allowed")
             if not m:
                 continue
             names = {m.group(1)}

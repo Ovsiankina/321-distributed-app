@@ -75,6 +75,8 @@ MUTATIONS = {
  "R1 client: SPA test-named file fetches a non-v2 path behind a host": add("frontend/src/lib/direct.spec.ts", "export const direct = () => fetch('http://localhost/api/catalog/videos')\n"),
  "R1 client: SPA origin kept in an object property, then fetched": add("frontend/src/lib/direct.ts", "const cfg = { origin: 'https://stream.example.org' }\nexport const direct = (id: string) => fetch(`${cfg.origin}/api/v2/stream/${id}`)\n"),
  "R1 client: SPA new URL(path, absolute origin) then fetched": add("frontend/src/lib/direct.ts", "export const direct = (id: string) => {\n  const u = new URL(`/api/v2/stream/${id}`, 'https://stream.example.org')\n  return fetch(u)\n}\n"),
+ "R1 client: v1 call hidden after a regex literal holding '/*'": add("frontend/src/lib/direct.ts", "const trim = (s: string) => s.replace(/\\/*$/, '')\nexport const v1 = () => fetch(trim('/api/catalog/videos'))\n"),
+ "R1 client: v1 call after an apostrophe in JSX text and a comment": add("frontend/src/components/Hint.tsx", "export const Hint = () => (\n  <p>Aujourd'hui {/* x */}</p>\n)\nexport const v1 = () => fetch('/api/catalog/videos')\n"),
  "R1 client: SPA nginx proxies to catalog": sub("frontend/nginx.conf", "location / {", "location /catalog/ { proxy_pass http://catalog:8002; }\n    location / {"),
  "R2: media calls catalog with http.client, URL from env": add("services/upload/app/peer.py",
    "import http.client, os\n\ndef title(video_id):\n    c = http.client.HTTPConnection(os.environ['PEER_HOST'], 8002)\n    c.request('GET', '/api/catalog/videos/' + video_id)\n    return c.getresponse().read()\n"),
