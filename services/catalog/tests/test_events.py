@@ -280,3 +280,29 @@ def test_consumer_closes_its_connection_when_the_body_raises(monkeypatch):
     except ConnectionError:
         pass
     assert closed == [1]
+
+
+def test_redelivery_republishes_rejection_when_no_video_exists(client):
+    SessionLocal, ingest_uploaded = _ingest()
+    message = {
+        "event_id": "evt-lost",
+        "type": "video.uploaded",
+        "data": {
+            "origin": "upload",
+            "video_id": "lost",
+            "title": "",
+            "channel_id": "UC",
+            "tags": [],
+            "duration_seconds": 2,
+            "thumbnail_jpeg_base64": JPEG,
+        },
+    }
+    db = SessionLocal()
+    try:
+        assert ingest_uploaded(db, message, lambda kind, data: None) == "rejected"
+        published = []
+        status = ingest_uploaded(db, message, lambda kind, data: published.append((kind, data)))
+    finally:
+        db.close()
+    assert status == "duplicate"
+    assert published == [("video.rejected", {"video_id": "lost", "reason": "invalid_metadata"})]

@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from ..compensate import VIDEO_ID_RE
 from ..config import data_dir
@@ -26,6 +26,17 @@ def _parse_range(header: str, size: int) -> tuple[int, int] | None:
     return start, min(end, size - 1)
 
 
+def _chunks(path, start: int, length: int, chunk_size: int = 64 * 1024):
+    with path.open("rb") as handle:
+        handle.seek(start)
+        while length > 0:
+            chunk = handle.read(min(chunk_size, length))
+            if not chunk:
+                break
+            length -= len(chunk)
+            yield chunk
+
+
 def _stream(video_id: str, quality: str | None, request: Request, include_body: bool) -> Response:
     if not VIDEO_ID_RE.match(video_id):
         raise HTTPException(status_code=404, detail="Vidéo introuvable")
@@ -38,19 +49,17 @@ def _stream(video_id: str, quality: str | None, request: Request, include_body: 
     selected = _parse_range(request.headers.get("range", ""), size)
     headers = {"Accept-Ranges": "bytes", "Content-Type": "video/mp4"}
     if selected is None:
-        body = path.read_bytes() if include_body else b""
         headers["Content-Length"] = str(size)
-        return Response(content=body, status_code=200, headers=headers, media_type="video/mp4")
+        if not include_body:
+            return Response(status_code=200, headers=headers, media_type="video/mp4")
+        return StreamingResponse(_chunks(path, 0, size), status_code=200, headers=headers, media_type="video/mp4")
     start, end = selected
     length = end - start + 1
     headers["Content-Range"] = f"bytes {start}-{end}/{size}"
     headers["Content-Length"] = str(length)
-    body = b""
-    if include_body:
-        with path.open("rb") as handle:
-            handle.seek(start)
-            body = handle.read(length)
-    return Response(content=body, status_code=206, headers=headers, media_type="video/mp4")
+    if not include_body:
+        return Response(status_code=206, headers=headers, media_type="video/mp4")
+    return StreamingResponse(_chunks(path, start, length), status_code=206, headers=headers, media_type="video/mp4")
 
 
 @router.get("/{video_id}")

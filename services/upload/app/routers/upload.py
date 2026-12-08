@@ -20,7 +20,7 @@ async def upload_video(
     file: UploadFile = File(...),
     title: str = Form(...),
     description: str = Form(""),
-    tags: str = Form(""),
+    tags: list[str] = Form(default=[]),
 ):
     _user_id, channel_id = require_creator(request)
     if (file.content_type or "").lower() != "video/mp4":
@@ -59,7 +59,7 @@ async def upload_video(
         final.unlink(missing_ok=True)
         raise HTTPException(status_code=422, detail="Vidéo illisible")
 
-    tag_list = [part.strip() for part in tags.split(",") if part.strip()]
+    tag_list = list(dict.fromkeys(p.strip() for t in tags for p in t.split(",") if p.strip()))
     payload = {
         "origin": "upload",
         "video_id": video_id,

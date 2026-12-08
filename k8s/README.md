@@ -17,6 +17,18 @@ docker build -t stream321/catalog:dev services/catalog
 docker build -t stream321/media:dev services/upload
 ```
 
+## Jeu de démonstration vidéo
+
+Sur un cluster neuf, `media-videos` est vide : les dix vidéos du fixture n'ont ni MP4 ni miniature. Une seule fois, une fois les pods prêts (`datasets/` n'est pas versionné), copier les MP4 dans le volume par un pod Média, puis les annoncer au Catalog :
+
+```bash
+POD=$(kubectl -n stream321 get pod -l app.kubernetes.io/name=media -o jsonpath='{.items[0].metadata.name}')
+kubectl -n stream321 cp datasets/videos/. "$POD":/data/videos/
+kubectl -n stream321 exec "$POD" -- python -m app.announce
+```
+
+`announce` publie un `video.uploaded` (`origin=dataset`) par MP4 lisible ; le Catalog range chaque miniature dans sa base. La copie passe par un pod Média : aucun autre pod ne monte le volume. La commande peut être relancée sans effet de bord.
+
 ## Secret
 
 Copier `k8s/config/secret.example.yaml` vers `k8s/secret.yaml`, remplir les mots de passe et les PEM, puis :

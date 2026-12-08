@@ -37,7 +37,7 @@ async def publish_event(event_type: str, data: dict) -> None:
     }
     connection = await aio_pika.connect_robust(url)
     try:
-        channel = await connection.channel(publisher_confirms=True)
+        channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
         exchange = await channel.declare_exchange(
             "stream321.events", aio_pika.ExchangeType.TOPIC, durable=True
         )

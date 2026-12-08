@@ -50,3 +50,23 @@ def test_upload_publishes_and_returns_202(client, creator_headers, monkeypatch):
     assert published["type"] == "video.uploaded"
     assert published["data"]["channel_id"] == "UC-demo"
     assert published["data"]["tags"] == ["a", "b"]
+
+
+def test_upload_repeated_tag_fields_publish_every_tag(client, creator_headers, monkeypatch):
+    published = {}
+
+    async def fake_publish(event_type, data):
+        published["data"] = data
+
+    monkeypatch.setattr("app.routers.upload.probe_duration", lambda _path: 4)
+    monkeypatch.setattr("app.routers.upload.make_thumbnail", lambda _path: b"\xff\xd8\xff\xd9")
+    monkeypatch.setattr("app.routers.upload.messaging.publish_event", fake_publish)
+
+    response = client.post(
+        UPLOAD_PATH,
+        headers=creator_headers,
+        files={"file": SAMPLE},
+        data={"title": "Demo", "tags": ["x", "y", "z", "x"]},
+    )
+    assert response.status_code == 202, response.text
+    assert published["data"]["tags"] == ["x", "y", "z"]

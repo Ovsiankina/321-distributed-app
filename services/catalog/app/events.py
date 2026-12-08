@@ -33,6 +33,11 @@ def ingest_uploaded(db: Session, message: dict, publish: Publisher) -> str:
                     "title": existing.title,
                 },
             )
+        else:
+            # le publish de video.rejected a pu échouer après le commit : on le rejoue
+            reason = _invalid_reason(data)
+            if reason:
+                publish("video.rejected", {"video_id": video_id, "reason": reason})
         return "duplicate"
 
     origin = data.get("origin")

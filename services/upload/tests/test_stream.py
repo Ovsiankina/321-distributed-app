@@ -25,6 +25,18 @@ def test_stream_range_returns_206(client):
     assert response.headers["content-range"] == "bytes 2-5/10"
 
 
+def test_stream_open_ended_range(client):
+    from app.config import data_dir
+
+    folder = data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "big.mp4").write_bytes(b"x" * 200_000)
+    response = client.get("/api/stream/big", headers={"Range": "bytes=0-"})
+    assert response.status_code == 206
+    assert len(response.content) == 200_000
+    assert response.headers["content-range"] == "bytes 0-199999/200000"
+
+
 def test_rejected_event_deletes_the_file(client):
     from app.config import data_dir
     from app.messaging import handle_rejected_payload
