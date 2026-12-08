@@ -360,7 +360,7 @@ def r2_no_http(c: Ctx):
                 f = n.func
                 name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
                 recv = f.value.id if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) else ""
-                # shortcut: `.connect` only on receivers named *sock*, bare `socket()` after `from socket import socket` is missed
+                # shortcut: `.connect` only on receivers named *sock* or assigned from socket()
                 if name in ("open_connection", "create_connection", "connect_tcp", "open_tcp_stream") or (
                     recv in smods and name == "socket") or (isinstance(f, ast.Name) and f.id in sctors) or (
                     name == "connect" and ("sock" in recv or recv in svars)
