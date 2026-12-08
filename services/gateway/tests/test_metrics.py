@@ -96,7 +96,9 @@ def test_dot_segments_never_reach_a_service_metrics(client, monkeypatch):
 
     for path in (
         "/api/v2/catalog/%2E%2E/%2E%2E/metrics",
-        "/api/v2/stream/%2E%2E",
+        "/api/v2/stream/%2E%2E/master.m3u8",
+        "/api/v2/stream/x/%2E%2E/%2E%2E/%2E%2E/metrics",
+        "/api/v2/stream/x/..%2F..%2F..%2Fmetrics",
     ):
         response = client.get(path)
         assert response.status_code == 404, path

@@ -55,15 +55,25 @@ async def catalog_v2(path: str, request: Request):
     )
 
 
-@router.api_route("/stream/{video_id}", methods=["GET", "HEAD"])
-async def stream_v2(video_id: str, request: Request):
+async def _forward_stream(path: str, request: Request) -> object:
+    # Média valide la qualité et le fichier : la Gateway ne fait que transmettre.
     return await forward_v2(
         request,
         upstream_base=config.streaming_upstream_base(),
         path_prefix="/api/stream/",
-        path_suffix=video_id,
+        path_suffix=path,
         timeout_seconds=config.streaming_timeout_seconds(),
     )
+
+
+@router.api_route("/stream/{video_id}/master.m3u8", methods=["GET", "HEAD"])
+async def stream_master_v2(video_id: str, request: Request):
+    return await _forward_stream(f"{video_id}/master.m3u8", request)
+
+
+@router.api_route("/stream/{video_id}/{quality}/{file}", methods=["GET", "HEAD"])
+async def stream_file_v2(video_id: str, quality: str, file: str, request: Request):
+    return await _forward_stream(f"{video_id}/{quality}/{file}", request)
 
 
 @router.api_route("/upload/videos", methods=["POST"])

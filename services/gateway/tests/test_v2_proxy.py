@@ -72,12 +72,12 @@ def test_v2_catalog_strips_version_and_ignores_client_identity(client):
     assert upstream.closed is True
 
 
-def test_v2_stream_forwards_chunks_and_range_headers(client):
+def test_v2_stream_forwards_hls_chunks_and_range_headers(client):
     captured = {}
     upstream = _Upstream(
         206,
         {
-            "content-type": "video/mp4",
+            "content-type": "video/mp2t",
             "content-length": "5",
             "content-range": "bytes 0-4/9",
             "accept-ranges": "bytes",
@@ -85,14 +85,38 @@ def test_v2_stream_forwards_chunks_and_range_headers(client):
         [b"ab", b"cde"],
     )
     _install(client, captured, upstream)
-    response = client.get("/api/v2/stream/intro", headers={"Range": "bytes=0-4"})
+    response = client.get(
+        "/api/v2/stream/intro/360p/seg_000.ts", headers={"Range": "bytes=0-4"}
+    )
     assert response.status_code == 206
     assert response.content == b"abcde"
     assert response.headers["content-range"] == "bytes 0-4/9"
     assert response.headers["accept-ranges"] == "bytes"
+    assert captured["url"] == "http://streaming.test/api/stream/intro/360p/seg_000.ts"
     assert captured["headers"]["range"] == "bytes=0-4"
     assert captured["timeout"] == 30.0
     assert upstream.closed is True
+
+
+def test_v2_stream_master_playlist_is_public_and_head_works(client):
+    for method in ("GET", "HEAD"):
+        captured = {}
+        upstream = _Upstream(
+            200, {"content-type": "application/vnd.apple.mpegurl"}, [b"#EXTM3U"]
+        )
+        _install(client, captured, upstream)
+        response = client.request(method, "/api/v2/stream/intro/master.m3u8")
+        assert response.status_code == 200
+        assert captured["method"] == method
+        assert captured["url"] == "http://streaming.test/api/stream/intro/master.m3u8"
+        assert "authorization" not in captured["headers"]
+
+
+def test_v2_progressive_stream_route_is_gone(client):
+    for path in ("/api/v2/stream/intro", "/api/v2/stream/intro?quality=720p"):
+        response = client.get(path)
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Route inconnue"}
 
 
 def test_v2_upload_requires_jwt(client):
