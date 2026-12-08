@@ -1297,9 +1297,9 @@ confirmés le 8 décembre 2026 :
 
 ### 10.1 Streaming adaptatif (8 décembre 2026, issues #67 à #69)
 
-Décisions de l'équipe, prises pour le streaming adaptatif. Elles ne passent pas
-par le PO : elles restent dans le périmètre de l'architecture (aucun nouveau
-service, aucun nouveau message, aucun volume partagé).
+Décisions du PO pour le streaming adaptatif. Elles élargissent le périmètre
+(HLS et conversion vidéo n'en faisaient pas partie) sans toucher aux règles :
+aucun nouveau service, aucun nouveau message, aucun volume partagé.
 
 | Point | Décision | Étape |
 |-------|----------|-------|

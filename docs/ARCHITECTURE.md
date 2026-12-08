@@ -18,7 +18,7 @@
 > Prometheus est le seul outil de supervision. Toutes les décisions de
 > [Questions ouvertes](#questions-ouvertes) sont confirmées comme proposées.
 >
-> **Décision d'équipe, 8 décembre 2026 (issues #67, #68, #69).** La lecture est
+> **Décision du PO, 8 décembre 2026 (issues #67, #68, #69).** La lecture est
 > en streaming adaptatif HLS, et Média réencode chaque vidéo à l'envoi en deux
 > qualités réelles, 360p et 720p. HLS et la conversion vidéo entrent dans le
 > périmètre, dans le Service Média seul : pas de nouveau service, pas de
