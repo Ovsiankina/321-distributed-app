@@ -35,6 +35,12 @@ KUST = "deploy/kind/kustomization.yaml"
 SIDECAR = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: catalog\nspec:\n  template:\n    spec:\n      containers:\n        - name: recommender\n          image: stream321/recommender:1\n"
 ind = lambda t, n: "".join(" " * n + l + "\n" for l in t.splitlines())
 
+
+UP = "services/upload/app/routers/upload.py"
+PUBLISH = '            await messaging.publish_event("video.uploaded", payload)'
+# the statement lands in process_upload right before the video.uploaded publish
+publish_pre = lambda stmt: sub(UP, PUBLISH, ind(stmt, 12) + PUBLISH)
+
 both = lambda *fs: (lambda root: [f(root) for f in fs])
 V2, GMAIN = "services/gateway/app/routers/v2.py", "services/gateway/app/main.py"
 CATR, CMAIN = "services/catalog/app/routers/catalog.py", "services/catalog/app/main.py"
@@ -107,27 +113,27 @@ MUTATIONS = {
    "from sqlalchemy import create_engine, text\n\n\ndef favorites_count():\n    engine = create_engine('mariadb+pymysql://auth:secret@auth-db:3306/auth')\n    with engine.connect() as c:\n        return c.execute(text('select count(*) from favorites')).scalar()\n"),
  "R4 compose: catalog reads the Auth DB through host.docker.internal": sub("services/catalog/docker-compose.yml", "    environment:\n", "    environment:\n      REPORTING_DSN: mariadb+pymysql://auth:secret@host.docker.internal:3306/auth\n"),
  "R4 compose: auth bind-mounts ../upload/data": sub("services/auth/docker-compose.yml", "    environment:\n", "    volumes:\n      - ../upload/data:/videos:ro\n    environment:\n"),
- "R5: media ships the MP4 on the bus as mp4_base64": sub("services/upload/app/routers/upload.py", '        "qualities": ["360p", "720p"],', '        "qualities": ["360p", "720p"],\n        "mp4_base64": base64.b64encode(final.read_bytes()).decode(),'),
- "R5: media ships the video on the bus as video_b64": sub("services/upload/app/routers/upload.py", '        "qualities": ["360p", "720p"],', '        "qualities": ["360p", "720p"],\n        "video_b64": base64.b64encode(final.read_bytes()).decode(),'),
- "R5: media ships the video on the bus as payload_base64": sub("services/upload/app/routers/upload.py", '        "qualities": ["360p", "720p"],', '        "qualities": ["360p", "720p"],\n        "payload_base64": base64.b64encode(final.read_bytes()).decode(),'),
- "R5: video on the bus under key payload": sub("services/upload/app/routers/upload.py", '        "qualities": ["360p", "720p"],', '        "qualities": ["360p", "720p"],\n        "payload": base64.b64encode(final.read_bytes()).decode(),'),
- "R5: video bytes as video_file_bytes": sub("services/upload/app/routers/upload.py", '        "qualities": ["360p", "720p"],', '        "qualities": ["360p", "720p"],\n        "video_file_bytes": final.read_bytes().hex(),'),
- "R5: video as video_binary": sub("services/upload/app/routers/upload.py", '        "qualities": ["360p", "720p"],', '        "qualities": ["360p", "720p"],\n        "video_binary": final.read_bytes().hex(),'),
- "R5: video as video_raw_content": sub("services/upload/app/routers/upload.py", '        "qualities": ["360p", "720p"],', '        "qualities": ["360p", "720p"],\n        "video_raw_content": final.read_bytes().hex(),'),
- "R5: video added by subscript payload['video']": sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", '    payload["video"] = base64.b64encode(final.read_bytes()).decode()\n    try:\n        await messaging.publish_event'),
- "R5: video added by payload.update(video_bytes=...)": sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", "    payload.update(video_bytes=base64.b64encode(final.read_bytes()).decode())\n    try:\n        await messaging.publish_event"),
+ "R5: media ships the MP4 on the bus as mp4_base64": sub("services/upload/app/routers/upload.py", '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),', '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),\n        "mp4_base64": base64.b64encode(source.read_bytes()).decode(),'),
+ "R5: media ships the video on the bus as video_b64": sub("services/upload/app/routers/upload.py", '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),', '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),\n        "video_b64": base64.b64encode(source.read_bytes()).decode(),'),
+ "R5: media ships the video on the bus as payload_base64": sub("services/upload/app/routers/upload.py", '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),', '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),\n        "payload_base64": base64.b64encode(source.read_bytes()).decode(),'),
+ "R5: video on the bus under key payload": sub("services/upload/app/routers/upload.py", '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),', '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),\n        "payload": base64.b64encode(source.read_bytes()).decode(),'),
+ "R5: video bytes as video_file_bytes": sub("services/upload/app/routers/upload.py", '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),', '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),\n        "video_file_bytes": source.read_bytes().hex(),'),
+ "R5: video as video_binary": sub("services/upload/app/routers/upload.py", '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),', '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),\n        "video_binary": source.read_bytes().hex(),'),
+ "R5: video as video_raw_content": sub("services/upload/app/routers/upload.py", '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),', '        "thumbnail_jpeg_base64": base64.b64encode(thumbnail).decode(),\n        "video_raw_content": source.read_bytes().hex(),'),
+  "R5: video added by subscript payload['video']": publish_pre('payload["video"] = base64.b64encode(source.read_bytes()).decode()'),
+  "R5: video added by payload.update(video_bytes=...)": publish_pre("payload.update(video_bytes=base64.b64encode(source.read_bytes()).decode())"),
  "R5: raw MP4 as the AMQP Message body": add("services/upload/app/ship.py", 'import aio_pika\n\n\nasync def ship(exchange, final):\n    await exchange.publish(aio_pika.Message(body=final.read_bytes()), routing_key="video.uploaded")\n'),
- "R5: video added by dict(payload, video_bytes=...)": sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", "    payload = dict(payload, video_bytes=base64.b64encode(final.read_bytes()).decode())\n    try:\n        await messaging.publish_event"),
-"R5: video read into a variable first, then put in the payload": sub("services/upload/app/routers/upload.py", "    payload = {\n", '    encoded = base64.b64encode(final.read_bytes()).decode()\n    payload = {\n        "clip": encoded,\n'),
-  "R5: video added by payload |=": sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", '    payload |= {"clip": base64.b64encode(final.read_bytes()).decode()}\n' + "    try:\n        await messaging.publish_event"),
-  "R5: video added by payload.setdefault": sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", '    payload.setdefault("clip", base64.b64encode(final.read_bytes()).decode())\n' + "    try:\n        await messaging.publish_event"),
+  "R5: video added by dict(payload, video_bytes=...)": publish_pre("payload = dict(payload, video_bytes=base64.b64encode(source.read_bytes()).decode())"),
+"R5: video read into a variable first, then put in the payload": sub("services/upload/app/routers/upload.py", "    payload = {\n", '    encoded = base64.b64encode(source.read_bytes()).decode()\n    payload = {\n        "clip": encoded,\n'),
+  "R5: video added by payload |=": publish_pre('payload |= {"clip": base64.b64encode(source.read_bytes()).decode()}'),
+  "R5: video added by payload.setdefault": publish_pre('payload.setdefault("clip", base64.b64encode(source.read_bytes()).decode())'),
   "R5: raw MP4 as the AMQP body through a variable": add("services/upload/app/ship.py", 'import aio_pika\n\n\nasync def ship(exchange, final):\n    body = final.read_bytes()\n    await exchange.publish(aio_pika.Message(body=body), routing_key="video.uploaded")\n'),
-  "R5: uploaded file read into the payload (await file.read())": sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", '    await file.seek(0)\n    payload["clip"] = (await file.read()).hex()\n' + "    try:\n        await messaging.publish_event"),
-  "R5: file read in a helper that returns it": lambda root: (sub("services/upload/app/routers/upload.py", "def apply_rejection(", "def _encode(path) -> str:\n    return base64.b64encode(path.read_bytes()).decode()\n\n\ndef apply_rejection(")(root), sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", '    payload["clip"] = _encode(final)\n' + "    try:\n        await messaging.publish_event")(root)),
-  "R5: file read into a walrus": sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", '    if (clip := final.read_bytes()):\n        payload["clip"] = clip.hex()\n' + "    try:\n        await messaging.publish_event"),
-  "R5: 64 KiB of the stored video on the bus": sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", '    with final.open("rb") as fh:\n        excerpt = fh.read(65536)\n    payload["clip"] = excerpt.hex()\n' + "    try:\n        await messaging.publish_event"),
-  "R5: video sent as 64 KiB parts in a loop": sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", '    with final.open("rb") as fh:\n        while True:\n            part = fh.read(65536)\n            if not part:\n                break\n            await messaging.publish_event("video.uploaded", {**payload, "part": part.hex()})\n' + "    try:\n        await messaging.publish_event"),
-  "R5: small raw read put in the payload": sub("services/upload/app/routers/upload.py", "    try:\n        await messaging.publish_event", '    with final.open("rb") as fh:\n        head = fh.read(12)\n    payload["head"] = head.hex()\n' + "    try:\n        await messaging.publish_event"),
+  "R5: uploaded file read into the payload (await file.read())": sub(UP, "    background.add_task(", '    await file.seek(0)\n    payload["clip"] = (await file.read()).hex()\n    background.add_task('),
+  "R5: file read in a helper that returns it": lambda root: (sub(UP, "def apply_rejection(", "def _encode(path) -> str:\n    return base64.b64encode(path.read_bytes()).decode()\n\n\ndef apply_rejection(")(root), publish_pre('payload["clip"] = _encode(source)')(root)),
+  "R5: file read into a walrus": publish_pre('if (clip := source.read_bytes()):\n    payload["clip"] = clip.hex()'),
+  "R5: 64 KiB of the stored video on the bus": publish_pre('with source.open("rb") as fh:\n    excerpt = fh.read(65536)\npayload["clip"] = excerpt.hex()'),
+  "R5: video sent as 64 KiB parts in a loop": publish_pre('with source.open("rb") as fh:\n    while True:\n        part = fh.read(65536)\n        if not part:\n            break\n        await messaging.publish_event("video.uploaded", {**payload, "part": part.hex()})'),
+  "R5: small raw read put in the payload": publish_pre('with source.open("rb") as fh:\n    head = fh.read(12)\npayload["head"] = head.hex()'),
  "R6: v1 route back in the Gateway": add("services/gateway/app/routers/fallback.py",
    "\n\n@router.get(\"/api/catalog/videos\")\ndef v1_again():\n    return {}\n"),
  "R6: service declares v2 with a split prefix": add("services/catalog/app/routers/catalog.py",
