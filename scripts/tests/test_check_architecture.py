@@ -764,6 +764,31 @@ def test_po_memcached_is_dropped(tmp_path):
     )
 
 
+def test_po_memo_in_one_function(tmp_path):
+    memo = "_bodies: dict = {}\n\n\nasync def get(k, fetch):\n    if k not in _bodies:\n        _bodies[k] = await fetch()\n    return _bodies[k]\n"
+    clients = "import httpx\n_clients: dict = {}\n\n\ndef client(n):\n    if n not in _clients:\n        _clients[n] = httpx.AsyncClient()\n    return _clients[n]\n"
+    inflight = "_n: dict = {}\n\n\ndef f(r):\n    if r not in _n:\n        _n[r] = 0\n    _n[r] = _n.get(r, 0) + 1\n"
+    bad_and_good(tmp_path, "PO-no-dropped-tech", {"services/gateway/app/x.py": memo}, {"services/gateway/app/x.py": clients + inflight})
+
+
+@pytest.mark.parametrize("src", [
+    "from async_lru import alru_cache\n", "import aiocache\n", "@alru_cache(maxsize=1)\nasync def f(): ...\n",
+    "URL = 'redis://kv:6379/0'\n", "import os\nos.environ['REDIS_URL']\n", "redis_url: str = ''\n",
+])
+def test_po_dropped_names_in_code(tmp_path, src):
+    ok = 'def f():\n    """Redis was dropped."""\n    return "predicted unredistributed"\n'
+    bad_and_good(tmp_path, "PO-no-dropped-tech", {"services/gateway/app/x.py": src}, {"services/gateway/app/x.py": ok})
+
+
+@pytest.mark.parametrize("path", ["docker-compose.yaml", "compose.yaml", "docker-compose.override.yml"])
+def test_po_redis_in_compose_and_manifests(tmp_path, path):
+    bad_and_good(
+        tmp_path, "PO-no-dropped-tech",
+        {f"services/gateway/{path}": "services:\n  kv:\n    image: redis:7\n", "k8s/apps/g.yaml": "env:\n  - name: REDIS_URL\n    value: x\n"},
+        {f"services/gateway/{path}": "services:\n  gw:\n    image: gateway\n", "k8s/apps/g.yaml": "env:\n  - name: LOG_LEVEL\n    value: x\n"},
+    )
+
+
 def test_no_new_service(tmp_path):
     wl = "kind: Deployment\nmetadata:\n  name: {n}\n"
     bad_and_good(
@@ -928,6 +953,32 @@ def test_r5_file_reads_that_are_not_published(tmp_path):
         "services/auth/app/keys.py": 'def public_key(path):\n    with open(path) as h:\n        return {"algorithm": "EdDSA", "public_key": h.read()}\n',
         "services/upload/app/meta.py": 'def head(path):\n    return {"content-length": str(path.stat().st_size), "accept-ranges": "bytes"}\n',
     }) == []
+
+
+@pytest.mark.parametrize("body", [
+    "d = f.read_bytes()\npayload['video'] = d\n", "e = b64(f.read_bytes())\npayload = {'clip': e}\n",
+    "payload |= {'clip': b64(f.read_bytes())}\n", "payload.setdefault('clip', b64(f.read_bytes()))\n",
+    "with open(p, 'rb') as h:\n    d = h.read()\npayload['clip'] = d.hex()\n",
+])
+def test_r5_file_content_reaches_the_payload_through_a_variable(tmp_path, body):
+    tail = 'await publish_event("video.uploaded", payload)\n'
+    bad_and_good(
+        tmp_path, "R5-no-video-on-bus",
+        {"services/upload/app/x.py": "payload = {}\n" + body + tail},
+        {"services/upload/app/x.py": "payload = {}\n" + body.replace("payload", "other") + tail},
+    )
+    bad_and_good(
+        tmp_path / "msg", "R5-no-video-on-bus",
+        {"services/upload/app/x.py": "body = f.read_bytes()\nawait ex.publish(aio_pika.Message(body=body))\n"},
+        {"services/upload/app/x.py": "body = json.dumps(m).encode()\nawait ex.publish(aio_pika.Message(body=body))\n"},
+    )
+
+
+def test_r5_subprocess_output_is_not_the_video(tmp_path):
+    assert check(tmp_path, "R5-no-video-on-bus", {"services/upload/app/x.py": (
+        'payload = {}\npayload["duration_seconds"] = float(os.popen(f"ffprobe {final}").read())\n'
+        'out = subprocess.run(["ffprobe", str(final)], capture_output=True).stdout.read()\npayload["probe"] = out\n'
+        'await publish_event("video.uploaded", payload)\n')}) == []
 
 
 def test_bus_video_dot_noun_is_not_an_event_type(tmp_path):
