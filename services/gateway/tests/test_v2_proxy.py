@@ -1,4 +1,7 @@
+import time
+
 import httpx
+import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -104,10 +107,42 @@ def test_v2_unknown_route(client):
     assert response.status_code == 404
 
 
-def test_v2_auth_favorites_not_exposed_before_step_11(client):
-    response = client.get("/api/v2/auth/favorites")
-    assert response.status_code == 404
-    assert response.json()["detail"] == "Route inconnue"
+def _token(sub="42"):
+    now = int(time.time())
+    claims = {
+        "iss": "stream321-auth",
+        "aud": "stream321-api",
+        "sub": sub,
+        "iat": now,
+        "exp": now + 600,
+    }
+    return jwt.encode(claims, _KEY, algorithm="EdDSA")
+
+
+def test_v2_auth_favorites_require_jwt(client):
+    assert client.get("/api/v2/auth/favorites").status_code == 401
+    assert client.post("/api/v2/auth/favorites/intro").status_code == 401
+    assert client.delete("/api/v2/auth/favorites/intro").status_code == 401
+
+
+def test_v2_auth_favorites_forward_identity(client, monkeypatch):
+    monkeypatch.setenv("GATEWAY_JWT_PUBLIC_KEY", _pem())
+    for method, path, status in (
+        ("GET", "favorites", 200),
+        ("POST", "favorites/intro", 201),
+        ("DELETE", "favorites/intro", 204),
+    ):
+        captured = {}
+        _install(client, captured, _Upstream(status, {}, []))
+        response = client.request(
+            method,
+            f"/api/v2/auth/{path}",
+            headers={"Authorization": f"Bearer {_token()}", "X-User-Id": "spoof"},
+        )
+        assert response.status_code == status
+        assert captured["method"] == method
+        assert captured["url"] == f"http://auth.test/api/auth/{path}"
+        assert captured["headers"]["x-user-id"] == "42"
 
 
 def test_v1_catalog_is_marked_deprecated(client, monkeypatch):

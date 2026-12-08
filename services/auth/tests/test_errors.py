@@ -1,11 +1,5 @@
-import pytest
-
-
-@pytest.mark.parametrize(
-    "path", ["/api/auth/favorites", "/api/auth/favorites/abc", "/inconnu"]
-)
-def test_unknown_route_answers_in_french(client, path):
-    response = client.get(path)
+def test_unknown_route_answers_in_french(client):
+    response = client.get("/inconnu")
     assert response.status_code == 404
     assert response.json() == {"detail": "Route inconnue"}
 

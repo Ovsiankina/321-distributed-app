@@ -42,6 +42,19 @@ HTTP_DURATION = Histogram(
     registry=registry,
 )
 
+MESSAGES_PROCESSED = Counter(
+    "messages_processed_total",
+    "Messages du bus traités puis acquittés, par queue.",
+    ["queue"],
+    registry=registry,
+)
+MESSAGES_REJECTED = Counter(
+    "messages_rejected_total",
+    "Messages du bus illisibles, rejetés sans remise en queue, par queue.",
+    ["queue"],
+    registry=registry,
+)
+
 # Appelés en continu par les sondes Kubernetes et par Prometheus.
 QUIET_PATHS = frozenset({"/health", "/metrics"})
 

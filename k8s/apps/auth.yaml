@@ -51,6 +51,18 @@ spec:
                 secretKeyRef:
                   name: stream321-secrets
                   key: AUTH_JWT_PRIVATE_KEY
+            - name: AMQP_USER
+              valueFrom:
+                secretKeyRef:
+                  name: stream321-secrets
+                  key: AMQP_USER
+            - name: AMQP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: stream321-secrets
+                  key: AMQP_PASSWORD
+            - name: AUTH_AMQP_URL
+              value: amqp://$(AMQP_USER):$(AMQP_PASSWORD)@rabbitmq:5672/
           readinessProbe:
             httpGet:
               path: /health

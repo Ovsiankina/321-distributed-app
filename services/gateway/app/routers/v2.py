@@ -34,6 +34,16 @@ async def auth_me_v2(request: Request):
     return await _forward_auth("me", request, needs_jwt=True)
 
 
+@router.get("/auth/favorites")
+async def auth_favorites_v2(request: Request):
+    return await _forward_auth("favorites", request, needs_jwt=True)
+
+
+@router.api_route("/auth/favorites/{video_id}", methods=["POST", "DELETE"])
+async def auth_favorite_v2(video_id: str, request: Request):
+    return await _forward_auth(f"favorites/{video_id}", request, needs_jwt=True)
+
+
 @router.api_route("/catalog/{path:path}", methods=["GET", "HEAD", "OPTIONS"])
 async def catalog_v2(path: str, request: Request):
     return await forward_v2(
