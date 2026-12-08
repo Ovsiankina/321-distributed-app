@@ -24,7 +24,7 @@ WORKLOADS = {
 }
 QUEUE_PREFIX = {"auth": "auth.", "catalog": "catalog.", "upload": "media."}
 APP_DIRS = ("services/*/app/**/*.py",)
-DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "grafana", "cloudflare", "valkey", r"stream321\.logs")
+DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "grafana", "cloudflare", "valkey", r"stream321\.logs", "memcached?", "pymemcache")
 ROUTING_KEYS = {"video.uploaded", "video.published", "video.removed", "video.rejected"}
 EXCHANGE = "stream321.events"
 
@@ -553,6 +553,19 @@ def po_no_dropped_tech(c: Ctx):
                     hit = n.func.value.id
                 if hit:
                     c.add("PO-no-dropped-tech", p, n.lineno, f"gateway cache ({hit} is filled by a function), caching was dropped")
+        # by shape, whatever the name: an empty dict (module, self.x or app.state.x) that one function fills and another reads back is a cache
+        dicts = {ast.unparse(t) for n in ast.walk(tree or ast.Module([], [])) if isinstance(n, (ast.Assign, ast.AnnAssign)) and empty(n.value)
+                 for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, (ast.Name, ast.Attribute))}
+        writes, reads = {}, {}
+        for fn in ast.walk(tree) if tree else ():
+            for n in ast.walk(fn) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) else ():
+                if isinstance(n, ast.Subscript):
+                    (writes if isinstance(n.ctx, ast.Store) else reads).setdefault(ast.unparse(n.value), {}).setdefault(fn, n.lineno)
+                elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "pop"):
+                    reads.setdefault(ast.unparse(n.func.value), {}).setdefault(fn, n.lineno)
+        for d, w in writes.items():
+            if (d in dicts or ".state." in d) and any(f != g for f in w for g in reads.get(d, ())):
+                c.add("PO-no-dropped-tech", p, min(w.values()), f"gateway cache ({d} is filled and read back), caching was dropped")
 
 
 def bus_contract(c: Ctx):
@@ -565,6 +578,8 @@ def bus_contract(c: Ctx):
         own = QUEUE_PREFIX.get(svc, f"{svc}.")
         consts = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
                   for t in n.targets if isinstance(t, ast.Name)}
+        assigned = {t.id: n.value for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+                    for t in n.targets if isinstance(t, ast.Name)}  # any scope; a reused name keeps its last literal
         for n in strings(tree):
             if re.fullmatch(r"video\.[\w.-]*ed", n.value) and n.value not in ROUTING_KEYS:
                 c.add("BUS-contract", p, n.lineno, f"event type {n.value!r} not in the bus contract")
@@ -573,11 +588,14 @@ def bus_contract(c: Ctx):
         for n in ast.walk(tree):
             if not isinstance(n, ast.Call):
                 continue
-            fn = n.func.attr if isinstance(n.func, ast.Attribute) else ""
+            fn = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
             keys = [k.value for k in n.keywords if k.arg == "routing_key"]
             if fn == "bind" and len(n.args) > 1:
                 keys.append(n.args[1])
+            if fn == "publish_event" and n.args:  # the event type is the routing key
+                keys.append(n.args[0])
             for k in keys:
+                k = assigned.get(k.id, k) if isinstance(k, ast.Name) else k
                 if isinstance(k, ast.Constant) and isinstance(k.value, str) and k.value not in ROUTING_KEYS:
                     c.add("BUS-contract", p, k.lineno, f"routing key {k.value!r} not in the bus contract")
             if fn in ("iterator", "consume") and any(
@@ -649,18 +667,30 @@ def no_new_service(c: Ctx):
 
 
 def r5_no_video_on_bus(c: Ctx):
-    # shortcut: payload keys only; bytes read from an .mp4 and sent under another key are not traced.
+    # shortcut: a key is judged by its name words and by its value (file content), not by tracing a payload through variables.
+    meta = {"type", "path", "count", "duration", "size", "name", "id", "title", "length", "url", "format", "ext", "seconds", "metadata"}
+    blob, filey = {"bytes", "binary", "raw", "content", "data", "blob", "base64", "b64"}, {"video", "mp4", "file"}
+    reads_file = re.compile(r"read_bytes|\.read\(|b64encode|open\(")
+
+    def bad(key, value, in_publish):
+        key, words = str(key), set(re.split(r"[^a-z0-9]+", str(key).lower()))
+        if key.startswith((".", "thumbnail_")) or "/" in key:  # a MIME map or a thumbnail is not a video payload
+            return False
+        if value is not None and reads_file.search(ast.unparse(value)):
+            return True
+        if words & meta:
+            return False
+        return bool(words & blob and words & filey or words & {"base64", "b64"} or in_publish and key.lower() in ("file", "mp4"))
+
     for p in c.files(*APP_DIRS, skip_tests=True):
         tree = c.py_ast(p)
+        in_publish = {x for n in ast.walk(tree) if isinstance(n, ast.Call) and re.search(r"publish|Message", ast.unparse(n.func)) for x in ast.walk(n)} if tree else set()
         for n in ast.walk(tree) if tree else ():
-            keys = [(k.value, k.lineno) for k in getattr(n, "keys", []) if isinstance(k, ast.Constant)]
-            if isinstance(n, ast.Dict):  # a MIME map ({".mp4": "video/mp4"}, {"video/mp4": ".mp4"}) is not a publish payload
-                keys = [x for x in keys if not str(x[0]).startswith(".") and "/" not in str(x[0])]
+            pairs = [(k.value, v, k.lineno) for k, v in zip(getattr(n, "keys", []), getattr(n, "values", [])) if isinstance(k, ast.Constant)]
             if isinstance(n, ast.Call) and "publish" in ast.unparse(n.func):
-                keys += [(k.arg, n.lineno) for k in n.keywords]
-            for key, ln in keys:
-                if re.search(r"(?i)^file$|mp4|video_?(bytes|content|data)", str(key)) or (
-                        re.search(r"(?i)base64|b64", str(key)) and not str(key).startswith("thumbnail_")):
+                pairs += [(k.arg, k.value, n.lineno) for k in n.keywords]
+            for key, value, ln in pairs:
+                if bad(key, value, n in in_publish):
                     c.add("R5-no-video-on-bus", p, ln, f"{key!r} key: video files must not travel on the bus")
 
 
