@@ -93,7 +93,11 @@ def transcode(source: Path, directory: Path, video_id: str) -> list[str]:
     part = directory / f"{video_id}.hls.part"
     shutil.rmtree(part, ignore_errors=True)
     part.mkdir()
-    build_ladder(source, part, ladder_for(height))
+    try:
+        build_ladder(source, part, ladder_for(height))
+    except BaseException:
+        shutil.rmtree(part, ignore_errors=True)
+        raise
     os.replace(part, directory / video_id)
     source.unlink()
     return qualities_in(directory / video_id)

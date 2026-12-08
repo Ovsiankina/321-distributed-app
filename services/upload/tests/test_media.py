@@ -50,3 +50,18 @@ def test_segments_are_aligned_between_qualities(clips, tmp_path):
     ]
     assert durations[0] == durations[1]
     assert len(durations[0]) == 2  # 8 s coupées à 6 s
+
+
+def test_failed_transcode_removes_its_partial_folder(clips, tmp_path, monkeypatch):
+    source = tmp_path / "abc.upload"
+    source.write_bytes(clips["480"].read_bytes())
+
+    def failing(_source, part, _qualities):
+        (part / "360p").mkdir()
+        raise RuntimeError("ffmpeg")
+
+    monkeypatch.setitem(transcode.__globals__, "build_ladder", failing)  # app.* est rechargé par les autres tests
+    with pytest.raises(RuntimeError):
+        transcode(source, tmp_path, "abc")
+    assert not (tmp_path / "abc.hls.part").exists()
+    assert source.exists()
