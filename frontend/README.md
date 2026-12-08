@@ -23,8 +23,27 @@ Le serveur de dev Vite redirige `/api` vers la Gateway sur `http://127.0.0.1:800
 | --------------- | -------------------------------------- |
 | `npm run dev`   | serveur de développement               |
 | `npm test`      | tests unitaires (vitest) de `src/lib/` |
+| `npm run e2e`   | tests de bout en bout (Playwright)     |
 | `npm run lint`  | analyse oxlint                         |
 | `npm run build` | vérification TypeScript + build        |
+
+## Tests e2e en réseau dégradé
+
+`e2e/degraded-network.spec.ts` pilote Chromium avec Playwright et limite le réseau par
+les devtools (CDP, `Network.emulateNetworkConditions`) : lecture et déplacement dans la
+vidéo sur un lien lent (250 Ko/s, 300 ms de latence), reprise après une coupure
+(`offline`). Le test de changement de qualité est en `test.fixme` tant que le streaming
+adaptatif (#67) n'existe pas. La vidéo vient de `GET /api/v2/catalog/videos` : celle dont
+le flux est le plus gros (au moins 1 Mo, sinon les tests sont ignorés).
+
+Il faut une pile complète qui sert la SPA et `/api/v2`, par exemple le cluster kind de
+[`k8s/README.md`](../k8s/README.md) avec son jeu de démonstration (`http://127.0.0.1`).
+
+```sh
+npx playwright install chromium        # une fois
+npm run e2e                            # E2E_BASE_URL=http://127.0.0.1 par défaut
+E2E_BASE_URL=http://127.0.0.1:5173 npm run e2e   # autre adresse
+```
 
 ## Structure
 
