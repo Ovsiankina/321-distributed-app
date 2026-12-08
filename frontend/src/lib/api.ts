@@ -1,6 +1,6 @@
 import type { FavoriteRef, User, Video } from './types'
 
-// Every route follows the Gateway v2 contract (docs/api/gateway.openapi.yaml).
+// Every route follows the Gateway v2 contract (gateway.openapi.yaml).
 
 const API_BASE = '/api/v2'
 
