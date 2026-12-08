@@ -909,9 +909,10 @@ déjà faite ; ils restent vrais tant que l'étape 19 n'est pas livrée.
      `${API_BASE}/stream/{id}/master.m3u8`, sans paramètre `quality`. Les
      playlists désignent leurs enfants par des chemins relatifs : tout reste
      sous `/api/v2/stream/`. Adapter `src/lib/api.test.ts`.
-   - `src/pages/WatchPage.tsx` : si `video.canPlayType('application/vnd.apple.mpegurl')`
-     répond oui (Safari), `video.src` reçoit l'URL ; sinon, `new Hls()`,
-     `loadSource`, `attachMedia`. `hls.destroy()` au démontage et au
+   - `src/pages/WatchPage.tsx` : si `Hls.isSupported()`, `new Hls()`,
+     `loadSource`, `attachMedia` (Safari récent compris, qui garde ainsi le
+     sélecteur) ; sinon, si `video.canPlayType('application/vnd.apple.mpegurl')`
+     répond oui, `video.src` reçoit l'URL. `hls.destroy()` au démontage et au
      changement de vidéo. Une erreur fatale de hls.js affiche un message.
    - Sélecteur : « Auto » (par défaut, `hls.currentLevel = -1`, le débit
      décide) puis les qualités de `video.qualities`, pas une liste en dur.
@@ -921,8 +922,9 @@ déjà faite ; ils restent vrais tant que l'étape 19 n'est pas livrée.
      qui existent pour recharger la source, disparaît. Avec le lecteur natif de
      Safari, la qualité ne se pilote pas : seul « Auto » est proposé.
    - La page d'envoi indique que le traitement peut durer plusieurs minutes.
-   - Tests : l'URL ; le sélecteur n'offre que « Auto » et `qualities` ;
-     hls.js est simulé (jsdom n'a pas MSE).
+   - Tests : l'URL ; la correspondance entre une qualité et le niveau hls.js
+     de même hauteur (`src/lib/hlsQuality.ts`) ; le changement de qualité sur
+     réseau bridé est vérifié de bout en bout (`e2e/`).
 
 ### 6.6 Métriques (Gateway, Auth, Catalog, Média)
 

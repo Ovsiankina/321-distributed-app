@@ -60,7 +60,7 @@ export function UploadPage() {
         <input name="tags" type="text" />
       </label>
       {error ? <p className="error">{error}</p> : null}
-      {done ? <p>Vidéo en cours de traitement : elle apparaîtra bientôt au catalogue.</p> : null}
+      {done ? <p>Vidéo en cours de traitement : la conversion peut durer plusieurs minutes avant son arrivée au catalogue.</p> : null}
       <button type="submit" disabled={pending}>
         {pending ? 'Envoi en cours…' : 'Envoyer'}
       </button>
