@@ -98,14 +98,14 @@ def r1_client(c: Ctx):
         for i, line in c.lines(p):
             if re.search(r"(?<!\w)/api/(?!v2(?![\w-]))", line):
                 c.add("R1-client", p, i, "SPA calls a non-/api/v2 path")
-            if re.search(r"""['"`]//[\w-]""", line) or re.search(r":800[0-3]\b", line) or any(
+            if re.search(r"""['"`]//[\w$-]""", line) or re.search(r":800[0-3]\b", line) or any(
                 # shortcut: a link kept in a variable is allowed; a loaded one is caught by loader, host or asset extension
                 not m.group(1).startswith("www.w3.org/") and (
                     re.search(r"(\b(fetch|EventSource|axios\.?\w*)\(|\bsrc\s*=\s*\{?|\.open\(\s*['\"`]\w+['\"`]\s*,)\s*['\"`]$", line[: m.start()])
                     or re.match(r"(localhost|127\.0\.0\.1|(auth|catalog|gateway|media|upload|rabbitmq)\b)", m.group(1))
                     or re.search(r"\.(m3u8|mp4|ts|m4s|js|css|png|jpe?g|svg|webp|json)(\?|$)", m.group(1).split("#")[0])
                 )
-                for m in re.finditer(r"https?://([^\s'\"`)]+)", line)
+                for m in re.finditer(r"(?:https?|wss?)://([^\s'\"`)]+)", line)
             ):
                 c.add("R1-client", p, i, "SPA names an absolute URL or a service port, only /api/v2 is allowed")
         # shortcut: a URL kept in a const is caught only when fetch(NAME ...) or fetch(`${NAME} ...`) appears in the same file
@@ -306,6 +306,12 @@ def r6_v2_in_gateway(c: Ctx):
                         a = ast.Constant(consts.get(a.id), lineno=a.lineno)
                     if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value.startswith("/api/v2"):
                         c.add("R6-v2-in-gateway", p, a.lineno, "/api/v2 route outside services/gateway")
+                # shortcut: "/api" + "/v2/x" split across include_router and APIRouter is caught by the prefix shapes alone
+                for k in n.keywords:
+                    v = consts.get(k.value.id) if isinstance(k.value, ast.Name) else getattr(k.value, "value", None)
+                    if k.arg == "prefix" and isinstance(v, str) and (
+                            v.startswith("/v2") or (v.startswith("/api") and getattr(n.func, "attr", "") == "include_router")):
+                        c.add("R6-v2-in-gateway", p, n.lineno, f"prefix {v!r} builds /api/v2 outside services/gateway")
     for path, m, p, ln, _ in routes_in(c, files):  # router prefix + path, e.g. "/api" + "/v2/x"
         if path.startswith("/api/v2"):
             c.add("R6-v2-in-gateway", p, ln, f"{m.upper()} {path} resolves to /api/v2 outside services/gateway")
@@ -359,8 +365,8 @@ def norm(path: str):
 
 
 def str_consts(tree):
-    return {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
-            and isinstance(n.value.value, str) for t in n.targets if isinstance(t, ast.Name)}
+    return {t.id: n.value.value for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign)) and isinstance(n.value, ast.Constant)
+            and isinstance(n.value.value, str) for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
 
 
 def routes_in(c: Ctx, files):
@@ -371,7 +377,11 @@ def routes_in(c: Ctx, files):
             continue
         prefixes = {}
         consts = str_consts(tree)
-        val = lambda v: consts.get(v.id) if isinstance(v, ast.Name) else getattr(v, "value", None)
+        def val(v):  # a constant, a named constant, or a concatenation of those ("/api" + "/v2/x")
+            if isinstance(v, ast.BinOp) and isinstance(v.op, ast.Add):
+                a, b = val(v.left), val(v.right)
+                return a + b if isinstance(a, str) and isinstance(b, str) else None
+            return consts.get(v.id) if isinstance(v, ast.Name) else getattr(v, "value", None)
         for n in ast.walk(tree):
             if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call) and isinstance(n.targets[0], ast.Name):
                 for kw in n.value.keywords:
@@ -502,7 +512,7 @@ def po_no_dropped_tech(c: Ctx):
                 c.add("PO-no-dropped-tech", p, n.lineno, f"gateway cache ({hit}), caching was dropped")
         # a module-level empty dict with a cache-like name that a function fills is a cache
         empty = lambda v: (isinstance(v, ast.Dict) and not v.keys) or (
-            isinstance(v, ast.Call) and not v.args and (getattr(v.func, "id", None) or getattr(v.func, "attr", None)) in ("dict", "OrderedDict"))
+            isinstance(v, ast.Call) and (not v.args or getattr(v.func, "id", None) == "defaultdict") and (getattr(v.func, "id", None) or getattr(v.func, "attr", None)) in ("dict", "OrderedDict", "defaultdict"))
         shared = {t.id for n in (tree.body if tree else ()) if isinstance(n, (ast.Assign, ast.AnnAssign)) and empty(n.value)
                   for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name) and re.search(r"(?i)cache|memo|responses|store|seen|_kv", t.id)}
         for fn in ast.walk(tree) if tree else ():
@@ -600,7 +610,8 @@ def r5_no_video_on_bus(c: Ctx):
             if isinstance(n, ast.Call) and "publish" in ast.unparse(n.func):
                 keys += [(k.arg, n.lineno) for k in n.keywords]
             for key, ln in keys:
-                if re.search(r"(?i)^file$|mp4|video(?!_metadata).*(bytes|base64|b64|data|content)", str(key)):
+                if re.search(r"(?i)^file$|mp4|video(?!_metadata).*(bytes|base64|b64|data|content)", str(key)) or (
+                        re.search(r"(?i)base64|b64", str(key)) and not str(key).startswith("thumbnail_")):
                     c.add("R5-no-video-on-bus", p, ln, f"{key!r} key: video files must not travel on the bus")
 
 
@@ -620,10 +631,10 @@ def r7_identity(c: Ctx):
             if re.search(r"dict\(\s*request\.headers|\*\*\s*request\.headers|request\.headers\.(items|raw|keys|multi_items|copy)\b", line):
                 c.add("R7-identity", p, i, "gateway forwards client headers wholesale")
         for n in ast.walk(c.py_ast(p) or ast.Module([], [])):  # the whitelist must not relay a client-supplied identity
-            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_V2_HEADERS" for t in n.targets):
-                for k in ast.walk(n.value):
+            if isinstance(n, (ast.Tuple, ast.List, ast.Set)):  # whatever its name: a literal collection is a forward list
+                for k in n.elts:
                     if isinstance(k, ast.Constant) and isinstance(k.value, str) and re.match(r"x-(user-.*|channel-id)$", k.value, re.I):
-                        c.add("R7-identity", p, k.lineno, f"{k.value!r} in _V2_HEADERS: the Gateway sets identity headers, the client never does")
+                        c.add("R7-identity", p, k.lineno, f"{k.value!r} in a header list: the Gateway sets identity headers, the client never does")
 
 
 def r9_dockerfiles(c: Ctx):
