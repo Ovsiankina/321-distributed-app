@@ -107,6 +107,76 @@ def test_dataset_thumbnail_updates_only_a_fixture_row(client):
         db.close()
 
 
+def test_dataset_message_sets_real_qualities_and_hls(client):
+    from app.models import Video
+
+    SessionLocal, ingest_uploaded = _ingest()
+    db = SessionLocal()
+    try:
+        ingest_uploaded(
+            db,
+            {
+                "event_id": "evt-q-fixture",
+                "data": {"origin": "dataset", "video_id": "test-video-one", "qualities": ["360p"]},
+            },
+            lambda kind, data: None,
+        )
+        ingest_uploaded(
+            db,
+            {
+                "event_id": "evt-q-bad",
+                "data": {"origin": "dataset", "video_id": "test-video-two", "qualities": ["1080p"]},
+            },
+            lambda kind, data: None,
+        )
+        db.expire_all()
+        assert db.get(Video, "test-video-one").qualities == '["360p"]'
+        assert db.get(Video, "test-video-two").qualities == '["360p", "720p"]'
+    finally:
+        db.close()
+    body = client.get("/api/catalog/videos/test-video-one").json()
+    assert body["qualities"] == ["360p"]
+    assert body["stream_modes"] == ["hls"]
+
+
+def test_dataset_message_updates_an_upload_row_and_new_uploads_are_hls(client):
+    from app.models import Video
+
+    SessionLocal, ingest_uploaded = _ingest()
+    db = SessionLocal()
+    try:
+        ingest_uploaded(
+            db,
+            {
+                "event_id": "evt-up-q",
+                "data": {
+                    "origin": "upload",
+                    "video_id": "upq0000001",
+                    "title": "T",
+                    "channel_id": "UC1",
+                    "tags": [],
+                    "duration_seconds": 5,
+                    "qualities": ["360p", "720p"],
+                    "thumbnail_jpeg_base64": JPEG,
+                },
+            },
+            lambda kind, data: None,
+        )
+        assert db.get(Video, "upq0000001").stream_modes == '["hls"]'
+        ingest_uploaded(
+            db,
+            {
+                "event_id": "evt-up-q2",
+                "data": {"origin": "dataset", "video_id": "upq0000001", "qualities": ["360p"]},
+            },
+            lambda kind, data: None,
+        )
+        db.expire_all()
+        assert db.get(Video, "upq0000001").qualities == '["360p"]'
+    finally:
+        db.close()
+
+
 def test_startup_messages_cover_remaining_and_removed_videos():
     from app.events import startup_messages
     from app.models import Video

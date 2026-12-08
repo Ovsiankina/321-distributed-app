@@ -85,7 +85,7 @@ Champs obligatoires, sans propriétés additionnelles :
 | `qualities` | `360p` \| `720p` |
 | `featured` | boolean |
 | `subtitle_langs` | string[] |
-| `stream_modes` | `mp4` \| `hls` |
+| `stream_modes` | `hls` |
 | `subtitle_formats` | `srt` \| `vtt` (tableau ; `["srt"]` si `subtitle_langs` n'est pas vide) |
 
 `thumbnail_url` est toujours `/api/catalog/videos/{id}/thumbnail`.

@@ -18,7 +18,7 @@ def test_sync_keeps_uploaded_rows_and_reports_removed_fixtures(client, tmp_path)
                 featured=False,
                 qualities='["720p"]',
                 subtitle_langs="[]",
-                stream_modes='["mp4"]',
+                stream_modes='["hls"]',
                 subtitle_formats="[]",
                 source="upload",
             )
@@ -74,6 +74,24 @@ def test_startup_sync_refreshes_existing_rows(client):
         sync_catalog_on_startup(db)
         db.expire_all()
         assert db.get(Video, "test-video-one").title == "Internet et réseaux"
+    finally:
+        db.close()
+
+
+def test_startup_sync_keeps_qualities_written_by_a_message(client):
+    from app.db import SessionLocal
+    from app.models import Video
+    from app.seed import sync_catalog_on_startup
+
+    db = SessionLocal()
+    try:
+        db.get(Video, "test-video-one").qualities = '["360p"]'
+        db.commit()
+        sync_catalog_on_startup(db)
+        db.expire_all()
+        row = db.get(Video, "test-video-one")
+        assert row.qualities == '["360p"]'
+        assert row.stream_modes == '["hls"]'
     finally:
         db.close()
 

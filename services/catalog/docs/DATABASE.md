@@ -49,7 +49,7 @@ erDiagram
 | `featured` | `BOOLEAN` | `fixtures/featured.json`, pas le JSON YouTube |
 | `qualities` | `TEXT` | JSON array, ex. `["360p","720p"]` |
 | `subtitle_langs` | `TEXT` | JSON array, lu dans le fixture (défaut `[]`) |
-| `stream_modes` | `TEXT` | JSON array, ex. `["mp4"]` |
+| `stream_modes` | `TEXT` | JSON array, ex. `["hls"]` |
 | `subtitle_formats` | `TEXT` | JSON array, ex. `["srt"]` |
 
 Index : `channel_id` (filtres / agrégations par créateur plus tard).
