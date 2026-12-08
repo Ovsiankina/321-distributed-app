@@ -22,6 +22,17 @@ class BrokerError(RuntimeError):
     pass
 
 
+async def check_broker() -> None:
+    """Lève si le Broker n'accepte pas une connexion : l'envoi répond 503 avant le 202."""
+    url = amqp_url()
+    if not url:
+        raise BrokerError("UPLOAD_AMQP_URL absent")
+    import aio_pika
+
+    connection = await aio_pika.connect_robust(url, timeout=5)
+    await connection.close()
+
+
 async def publish_event(event_type: str, data: dict) -> None:
     url = amqp_url()
     if not url:
