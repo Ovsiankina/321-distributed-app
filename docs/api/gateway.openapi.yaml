@@ -493,14 +493,6 @@ paths:
               example:
                 video_id: 9b2f4c1ad0e84b6f8c3e5a7d1f2b3c4d
                 status: processing
-        "400":
-          description: Titre ou fichier vide
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorDetail"
-              example:
-                detail: Titre requis
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -528,7 +520,7 @@ paths:
               example:
                 detail: Format non pris en charge (MP4 seulement)
         "422":
-          description: Fichier illisible ou de moins d'une seconde
+          description: Titre ou fichier vide (`Titre requis`, `Fichier requis`), ou fichier illisible ou de moins d'une seconde (`Vidéo illisible`)
           content:
             application/json:
               schema:

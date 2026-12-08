@@ -49,7 +49,7 @@ async def upload_video(
     if (file.content_type or "").lower() != "video/mp4":
         raise HTTPException(status_code=415, detail="Format non pris en charge (MP4 seulement)")
     if not title.strip():
-        raise HTTPException(status_code=400, detail="Titre requis")
+        raise HTTPException(status_code=422, detail="Titre requis")
 
     video_id = uuid.uuid4().hex
     directory = data_dir()
@@ -69,7 +69,7 @@ async def upload_video(
                     raise HTTPException(status_code=413, detail="Fichier trop volumineux")
                 handle.write(chunk)
         if written == 0:
-            raise HTTPException(status_code=400, detail="Fichier requis")
+            raise HTTPException(status_code=422, detail="Fichier requis")
         os.replace(partial, source)
 
         duration = await asyncio.to_thread(probe_duration, source)

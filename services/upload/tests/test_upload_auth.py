@@ -31,10 +31,10 @@ def test_upload_rejects_non_mp4(client, creator_headers):
 
 def test_upload_rejects_blank_title_and_empty_file(client, creator_headers):
     blank = client.post(UPLOAD_PATH, headers=creator_headers, files={"file": SAMPLE}, data={"title": " "})
-    assert blank.status_code == 400
+    assert blank.status_code == 422
     assert blank.json() == {"detail": "Titre requis"}
     empty = client.post(
         UPLOAD_PATH, headers=creator_headers, files={"file": ("clip.mp4", b"", "video/mp4")}, data={"title": "Demo"}
     )
-    assert empty.status_code == 400
+    assert empty.status_code == 422
     assert empty.json() == {"detail": "Fichier requis"}
