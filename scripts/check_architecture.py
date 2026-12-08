@@ -24,7 +24,7 @@ WORKLOADS = {
 }
 QUEUE_PREFIX = {"auth": "auth.", "catalog": "catalog.", "upload": "media."}
 APP_DIRS = ("services/*/app/**/*.py",)
-DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "grafana", "cloudflare", r"stream321\.logs")
+DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "grafana", "cloudflare", "valkey", r"stream321\.logs")
 ROUTING_KEYS = {"video.uploaded", "video.published", "video.removed", "video.rejected"}
 EXCHANGE = "stream321.events"
 
@@ -196,6 +196,18 @@ def r2_no_http(c: Ctx):
             for ln, mod in imported_modules(tree):
                 if bad_http(mod):
                     c.add("R2-no-http", p, ln, f"{svc} imports HTTP client {mod}")
+            smods, sctors, svars = set(), set(), set()  # `import socket as so`, `from socket import socket`, `s = socket()`
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Import):
+                    smods |= {a.asname or a.name for a in n.names if a.name == "socket"}
+                elif isinstance(n, ast.ImportFrom) and n.module == "socket" and n.level == 0:
+                    sctors |= {a.asname or a.name for a in n.names if a.name == "socket"}
+            smods.add("socket")
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call):
+                    g = n.value.func
+                    if (isinstance(g, ast.Name) and g.id in sctors) or (isinstance(g, ast.Attribute) and g.attr == "socket" and getattr(g.value, "id", "") in smods):
+                        svars |= {t.id for t in n.targets if isinstance(t, ast.Name)}
             for n in ast.walk(tree):  # raw TCP; plain `import socket` (gethostname...) stays legal
                 if not isinstance(n, ast.Call):
                     continue
@@ -203,8 +215,9 @@ def r2_no_http(c: Ctx):
                 name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
                 recv = f.value.id if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) else ""
                 # shortcut: `.connect` only on receivers named *sock*, bare `socket()` after `from socket import socket` is missed
-                if name in ("open_connection", "create_connection") or (recv == "socket" and name == "socket") or (
-                    name == "connect" and "sock" in recv
+                if name in ("open_connection", "create_connection", "connect_tcp", "open_tcp_stream") or (
+                    recv in smods and name == "socket") or (isinstance(f, ast.Name) and f.id in sctors) or (
+                    name == "connect" and ("sock" in recv or recv in svars)
                 ):
                     c.add("R2-no-http", p, n.lineno, f"{svc} opens a raw TCP connection ({name})")
     own = lambda s: ALIAS.get(s, s)
@@ -251,6 +264,9 @@ def r4_one_owner(c: Ctx):
         tree = c.py_ast(p)
         for n in ast.walk(tree) if tree else ():
             if isinstance(n, ast.Constant) and isinstance(n.value, str):
+                for m in re.finditer(r"\b(auth|catalog)-db\b", n.value):  # another service's DB host hard-coded
+                    if m.group(1) != svc:
+                        c.add("R4-one-owner", p, n.lineno, f"{svc} names {m.group(0)}, owned by another service")
                 for m in re.finditer(r"\b([A-Z]+)_DATABASE_URL\b", n.value):
                     if m.group(1) in prefixes - own.get(svc, {svc.upper()}):
                         c.add("R4-one-owner", p, n.lineno, f"{svc} reads {m.group(0)}, owned by another service")
@@ -301,6 +317,10 @@ def r8_no_shared_code(c: Ctx):
         for i, line in c.lines(p):
             if re.match(r"\s*(-e\b|--editable\b)|.*(\.\./|file:)", line):
                 c.add("R8-no-shared-code", p, i, f"local or editable install: {line.strip()}")
+    for p in c.files("services/*/requirements*.txt"):
+        for i, line in c.lines(p):
+            if re.search(r"git\+|https?://", nocomment(line)):
+                c.add("R8-no-shared-code", p, i, f"requirement installed from a URL: {line.strip()}")
     pkgs: dict[str, list[str]] = {}
     for d in c.files("services/*/*/__init__.py"):
         pkgs.setdefault(d.parent.name, []).append(c.service_of(d))
@@ -308,6 +328,9 @@ def r8_no_shared_code(c: Ctx):
         if len(svcs) > 1 and name not in ("app", "tests"):
             for p in c.files(f"services/*/{name}/__init__.py"):
                 c.add("R8-no-shared-code", p, 1, f"top-level package {name} copied in {', '.join(sorted(svcs))}")
+    # names (file stem, parent dir, top dir) of .py files kept outside services/frontend/scripts/tests
+    outside = {n for q in c.files("**/*.py") if q.relative_to(c.root).parts[0] not in ("services", "frontend", "scripts", "tests")
+               for n in (q.stem, q.parent.name, q.relative_to(c.root).parts[0])}
     for p in c.files("services/**/*.py"):
         svc = c.service_of(p)
         tree = c.py_ast(p)
@@ -316,7 +339,9 @@ def r8_no_shared_code(c: Ctx):
                 top = mod.split(".")[0]
                 if top == "services" or top in others(svc):
                     c.add("R8-no-shared-code", p, ln, f"{svc} imports {mod}")
-                elif (c.root / top / "__init__.py").exists() or (c.root / f"{top}.py").exists():
+                elif (c.root / top / "__init__.py").exists() or (c.root / f"{top}.py").exists() or (
+                    top in outside
+                ):
                     c.add("R8-no-shared-code", p, ln, f"{svc} imports root-level package {top}")
         for i, line in c.lines(p):
             if re.search(r"sys\.path\.(append|insert)\(.*(\.\.|services)", line):
@@ -380,11 +405,9 @@ def checks_jwt(fn, helpers=None) -> bool:
             if (isinstance(f, ast.Name) and f.id == "require_jwt") or (isinstance(f, ast.Attribute) and f.attr == "require_jwt"):
                 return True
             if any(k.arg == "needs_jwt" and isinstance(k.value, ast.Constant) and k.value.value is True for k in n.keywords):
-                if isinstance(f, ast.Name) and f.id in (helpers or {}):
-                    if checks_jwt(helpers[f.id]):
-                        return True
-                    continue
-                return True
+                h = (helpers or {}).get(f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else "")
+                if h is not None and checks_jwt(h):  # unknown helper: assume it ignores the JWT
+                    return True
     return False
 
 
@@ -424,7 +447,7 @@ def contract_openapi(c: Ctx):
             c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is not in gateway.openapi.yaml")
 
     helpers = {}
-    for p in c.files("services/gateway/app/routers/*.py"):
+    for p in c.files("services/gateway/app/**/*.py"):
         for f in ast.walk(c.py_ast(p) or ast.Module([], [])):
             if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(a.arg == "needs_jwt" for a in f.args.kwonlyargs + f.args.args):
                 helpers[f.name] = f
@@ -569,7 +592,7 @@ def r5_no_video_on_bus(c: Ctx):
             if isinstance(n, ast.Call) and "publish" in ast.unparse(n.func):
                 keys += [(k.arg, n.lineno) for k in n.keywords]
             for key, ln in keys:
-                if re.search(r"(?i)^file$|mp4|video.*(bytes|base64|data|content)", str(key)):
+                if re.search(r"(?i)^file$|mp4|video.*(bytes|base64|b64|data|content)", str(key)):
                     c.add("R5-no-video-on-bus", p, ln, f"{key!r} key: video files must not travel on the bus")
 
 
