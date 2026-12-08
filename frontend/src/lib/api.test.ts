@@ -66,7 +66,7 @@ describe('v2 contract', () => {
     respond(200, { items: [], total: 0 })
     await api.videos()
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/v2/catalog/videos')
-    expect(streamUrl('abc', '720p')).toBe('/api/v2/stream/abc?quality=720p')
+    expect(streamUrl('abc')).toBe('/api/v2/stream/abc/master.m3u8')
   })
 
   it('returns the reduced favorites shape', async () => {
