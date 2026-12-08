@@ -9,7 +9,7 @@ c4rizer (proche de Structurizr) ; les diagrammes en sont générés.
 | Workspace | Contenu |
 |-----------|---------|
 | [`as-is/workspace.dsl`](as-is/workspace.dsl) | État actuel, relevé dans le code. Base : `main` (SPA, Catalog, sa base, fichiers média). Les conteneurs qui n'existent que sur `dev` (Gateway, Auth et sa base, Upload) portent le tag `DevSeulement`, ce qui donne une vue avec `dev` et une vue limitée à `main`. Les écarts aux principes (SPA qui contourne la Gateway, Upload qui appelle le Catalog) sont marqués. |
-| [`to-be/workspace.dsl`](to-be/workspace.dsl) | Architecture cible décidée : Gateway en point d'entrée unique avec `/api/v2` et son cache Redis, bus de messages RabbitMQ (événements et journaux), Service Média (le squelette Upload étendu : réception et lecture des vidéos), un stockage par microservice et aucun stockage partagé entre services, déploiement Kubernetes avec Traefik en entrée et un namespace d'observabilité. Les nouveaux conteneurs et les flux asynchrones sont distingués par des tags. |
+| [`to-be/workspace.dsl`](to-be/workspace.dsl) | Architecture cible décidée : Gateway en point d'entrée unique avec `/api/v2`, bus de messages RabbitMQ (événements), Service Média (le squelette Upload étendu : réception et lecture des vidéos), un stockage par microservice et aucun stockage partagé entre services, déploiement Kubernetes avec Traefik en entrée et Prometheus dans un namespace d'observabilité. Les nouveaux conteneurs et les flux asynchrones sont distingués par des tags. |
 
 La référence contraignante est [`../ARCHITECTURE.md`](../ARCHITECTURE.md) : elle
 fixe les règles et résume la cible. Les workspaces en sont la vue en diagrammes.
@@ -23,16 +23,15 @@ qui relie aussi la cible à la théorie du cours (section 2).
 |--------|---------|------|
 | C1, contexte système | oui | `asis-c1`, `tobe-c1` |
 | C2, conteneurs | oui | `asis-c2-dev`, `asis-c2-main`, `tobe-c2`, `tobe-c2-mom` (flux asynchrone seul) |
-| Déploiement (diagramme complémentaire) | cible seulement | `tobe-k8s` : cluster Kubernetes ; namespace `stream321` (Traefik en entrée, PVC `media-videos` monté par le seul Deployment `media`, cache Redis de la Gateway) ; namespace `observability` (Prometheus, Grafana, Logstash, Elasticsearch) |
+| Déploiement (diagramme complémentaire) | cible seulement | `tobe-k8s` : cluster Kubernetes ; namespace `stream321` (Traefik en entrée, PVC `media-videos` monté par le seul Deployment `media`) ; namespace `observability` (Prometheus) |
 | C3, composants | non, par choix | |
 | C4, code | non, par choix | |
 
 Les niveaux C3 et C4 ne sont pas produits : les services sont petits, et leur
 structure interne se lit directement dans le code. Kubernetes n'est pas un
 conteneur C4 : il n'apparaît que dans la vue de déploiement, sous forme de
-nœuds. Il en va de même pour Traefik et les outils d'observabilité : ce sont
-des outils de la plateforme, qu'aucun code de service n'appelle. Redis, lui,
-est un conteneur C4 : le code de la Gateway le lit et l'écrit. L'existant n'a pas de vue de déploiement : un fichier compose par
+nœuds. Il en va de même pour Traefik et Prometheus : ce sont
+des outils de la plateforme, qu'aucun code de service n'appelle. L'existant n'a pas de vue de déploiement : un fichier compose par
 service, décrit dans la description du workspace.
 
 ## Fichiers
