@@ -69,6 +69,8 @@ MUTATIONS = {
  "BUS: catalog consumes with auto-ack": sub("services/catalog/app/bus.py", "async with queue.iterator() as messages:", "async with queue.iterator(no_ack=True) as messages:"),
  "R1 ingress: kind overlay turns catalog into a LoadBalancer": add("deploy/kind/catalog-lb.yaml", "apiVersion: v1\nkind: Service\nmetadata:\n  name: catalog\nspec:\n  type: LoadBalancer\n"),
  "PO: in-memory response cache in the Gateway": add("services/gateway/app/cache.py", "CACHE: dict[str, bytes] = {}\n"),
+ "PO: Gateway response cache under a neutral name": add("services/gateway/app/memo.py", "_responses: dict[str, bytes] = {}\n\n\ndef remember(key, body):\n    _responses[key] = body\n\n\ndef recall(key):\n    return _responses.get(key)\n"),
+ "PO: Redis cache in the Gateway through aioredis": lambda root: (add("services/gateway/requirements.txt", "aioredis==2.0.1\n")(root), add("services/gateway/app/kv.py", "import os\n\nimport aioredis\n\nstore = aioredis.from_url(os.environ.get('GATEWAY_KV_URL', ''))\n")(root)),
  "PO: Grafana Deployment in the kind overlay": add("deploy/kind/grafana.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: grafana\nspec:\n  template:\n    spec:\n      containers:\n        - name: grafana\n          image: grafana/grafana:11\n"),
  "PO: stream321.logs exchange published by the Gateway": add("services/gateway/app/logbus.py", "async def ship(channel, body):\n    ex = await channel.get_exchange('stream321.logs')\n    await ex.publish(body, routing_key='')\n"),
  "New microservice services/recommendation": add("services/recommendation/app/main.py", "from fastapi import FastAPI\napp = FastAPI()\n"),
@@ -83,6 +85,7 @@ EXPECT = {
     "R5": "R5-no-video-on-bus",
     "R6": "R6-v2-in-gateway", "R7: Gateway forwards": "R7-identity", "R7: Gateway drops": "CONTRACT-openapi",
     "R8": "R8-no-shared-code", "BUS": "BUS-contract", "PO: in-memory": "PO-no-dropped-tech",
+    "PO: Gateway response cache": "PO-no-dropped-tech", "PO: Redis cache": "PO-no-dropped-tech",
     "PO: Grafana": "PO-no-dropped-tech", "PO: stream321.logs": "PO-no-dropped-tech",
     "New microservice": "NO-NEW-SERVICE", "CONTROL": "R1-client",
 }

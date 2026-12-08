@@ -474,6 +474,33 @@ def test_po_gateway_cache(tmp_path, code):
     )
 
 
+def test_po_gateway_cache_ignores_cache_control(tmp_path):
+    bad_and_good(
+        tmp_path, "PO-no-dropped-tech",
+        {"services/gateway/app/x.py": "cache = 'no-store'\n"},
+        {"services/gateway/app/x.py": "cache_control = 'no-store'\nCache_Control = 'x'\n"},
+    )
+
+
+def test_po_gateway_filled_module_dict(tmp_path):
+    bad = "_responses: dict = {}\n\n\ndef put(k, v):\n    _responses[k] = v\n"
+    bad_and_good(
+        tmp_path, "PO-no-dropped-tech",
+        {"services/gateway/app/x.py": bad},
+        {"services/gateway/app/x.py": "ROUTES = {}\n\n\ndef get(k):\n    return ROUTES.get(k)\n\n\ndef f():\n    local = {}\n    local['a'] = 1\n",
+         "services/catalog/app/x.py": bad},
+    )
+    assert check(tmp_path / "u", "PO-no-dropped-tech", {"services/gateway/app/x.py": "from collections import OrderedDict\nM = OrderedDict()\n\n\ndef f():\n    M.setdefault('a', 1)\n"})
+
+
+def test_po_dropped_tech_substring(tmp_path):
+    bad_and_good(
+        tmp_path, "PO-no-dropped-tech",
+        {"services/gateway/requirements.txt": "aioredis==2.0.1\n", "services/gateway/app/x.py": "import aioredis\n"},
+        {"services/gateway/requirements.txt": "fastapi\n", "services/gateway/app/x.py": "import json\n"},
+    )
+
+
 def test_no_new_service(tmp_path):
     wl = "kind: Deployment\nmetadata:\n  name: {n}\n"
     bad_and_good(
