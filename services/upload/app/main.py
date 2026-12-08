@@ -7,14 +7,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import metrics
 from .config import amqp_url, data_dir
-from .messaging import consume_rejected
+from .messaging import consume_rejected, retrying
 from .routers import stream, upload
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     data_dir().mkdir(parents=True, exist_ok=True)
-    consumer = asyncio.create_task(consume_rejected()) if amqp_url() else None
+    consumer = asyncio.create_task(retrying(consume_rejected)) if amqp_url() else None
     try:
         yield
     finally:

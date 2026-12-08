@@ -152,3 +152,11 @@ def test_transient_failure_is_requeued_and_not_counted(client, monkeypatch):
     assert message.settled == "nack(requeue=True)"
     assert _sample(client, "messages_processed_total", **QUEUE) == 0
     assert _sample(client, "messages_rejected_total", **QUEUE) == 0
+
+
+def test_non_utf8_message_is_rejected_without_requeue(client):
+    message = FakeMessage(b"\xff\xfe")
+
+    _handle(message)
+
+    assert message.settled == "reject(requeue=False)"

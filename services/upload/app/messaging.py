@@ -1,12 +1,16 @@
 """Publication et consommation AMQP. Les tests remplacent publish_event."""
 
+import asyncio
 import json
+import logging
 import uuid
 from datetime import datetime, timezone
 
 from . import metrics
 from .compensate import delete_video_file
 from .config import amqp_url, data_dir
+
+logger = logging.getLogger(__name__)
 
 QUEUE = "media.video-rejected"
 # Créées à l'import : les deux séries valent 0 avant le premier message.
@@ -61,7 +65,7 @@ async def handle_rejected_message(message) -> None:
     """Traite un message de la queue : ack, reject ou nack selon MIGRATION_V2 5.3."""
     try:
         payload = json.loads(message.body)
-    except json.JSONDecodeError:
+    except ValueError:  # JSON invalide ou octets non UTF-8
         await message.reject(requeue=False)
         REJECTED.inc()
         return
@@ -71,6 +75,16 @@ async def handle_rejected_message(message) -> None:
         PROCESSED.inc()
     except Exception:
         await message.nack(requeue=True)
+
+
+async def retrying(task) -> None:
+    """Relance task tant que le broker est injoignable (pod démarré avant RabbitMQ)."""
+    while True:
+        try:
+            return await task()
+        except Exception:
+            logger.exception("bus indisponible, nouvel essai dans 5 s")
+            await asyncio.sleep(5)
 
 
 async def consume_rejected() -> None:

@@ -122,6 +122,26 @@ def test_startup_messages_cover_remaining_and_removed_videos():
     ]
 
 
+def test_startup_publication_retries_until_the_broker_answers(monkeypatch):
+    import asyncio
+
+    from app import bus
+
+    calls = []
+
+    async def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise ConnectionError("broker down")
+
+    async def no_sleep(_):
+        pass
+
+    monkeypatch.setattr(bus.asyncio, "sleep", no_sleep)
+    asyncio.run(bus.retrying(flaky))
+    assert len(calls) == 3
+
+
 def test_thumbnail_url_uses_forwarded_prefix(client):
     response = client.get(
         "/api/catalog/videos/test-video-one",

@@ -9,7 +9,7 @@ import asyncio
 import logging
 
 from . import metrics
-from .bus import amqp_url, consume_uploaded, publish_messages
+from .bus import amqp_url, consume_uploaded, publish_messages, retrying
 from .db import SessionLocal, init_db, ping_database
 from .events import startup_messages
 from .models import Video
@@ -26,8 +26,8 @@ async def lifespan(_app: FastAPI):
         pending = startup_messages(db.query(Video).all(), synced.removed)
     finally:
         db.close()
-    publisher = asyncio.create_task(publish_messages(pending)) if amqp_url() else None
-    consumer = asyncio.create_task(consume_uploaded()) if amqp_url() else None
+    publisher = asyncio.create_task(retrying(lambda: publish_messages(pending))) if amqp_url() else None
+    consumer = asyncio.create_task(retrying(consume_uploaded)) if amqp_url() else None
     try:
         yield
     finally:
