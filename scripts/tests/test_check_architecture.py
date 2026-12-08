@@ -446,8 +446,10 @@ def test_contract_secured_operation_needs_jwt(tmp_path):
     spec = "paths:\n  /api/v2/auth/me:\n    get:\n      security:\n        - bearer: []\n"
     py = 'router = APIRouter(prefix="/api/v2")\n\n@router.get("/auth/me")\nasync def me(request):\n    {body}\n'
     bad = {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": py.format(body='return await fwd("me", needs_jwt=False)')}
-    good = {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": py.format(body='return await fwd("me", needs_jwt=True)')}
+    helper = "def fwd(name, needs_jwt=False):\n    return require_jwt() if needs_jwt else None\n"  # a helper outside routers/ is looked up
+    good = {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/proxy.py": helper, "services/gateway/app/routers/v2.py": py.format(body='return await fwd("me", needs_jwt=True)')}
     bad_and_good(tmp_path, "CONTRACT-openapi", bad, good)
+    assert check(tmp_path / "unknown", "CONTRACT-openapi", {k: v for k, v in good.items() if "proxy" not in k}), "unknown helper must not count as checking"
     assert check(tmp_path / "direct", "CONTRACT-openapi", {**good, "services/gateway/app/routers/v2.py": py.format(body="require_jwt(request)")}) == []
 
 
