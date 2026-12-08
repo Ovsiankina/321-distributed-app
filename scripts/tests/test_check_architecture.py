@@ -1053,6 +1053,9 @@ def test_r7_gateway_relayed_identity_is_flagged(tmp_path, src):
     'h = {n: request.headers[n] for n in request.headers if n in ("authorization", "range")}\n',
     'h = {n: request.headers[n] for n in request.headers if n not in ("x-user-id", "connection")}\n',
     'h = request.headers\nauth = h.get("authorization")\nu["x-user-id"] = str(claims["sub"])\n',
+    'def f(request, decode):\n    claims = decode(request.headers.get("authorization", ""))\n    return {"x-user-id": str(claims["sub"])}\n',
+    's = request.headers.get("x-user-id")\nif s is not None:\n    raise HTTPException(400)\n',
+    'h = {n: v for n, v in request.headers.items() if n in _V2}\n',
 ])
 def test_r7_gateway_reading_or_filtering_headers_is_clean(tmp_path, src):
     assert not check(tmp_path, "R7-identity", {"services/gateway/app/proxy.py": src})
@@ -1070,6 +1073,13 @@ def test_r7_gateway_reading_or_filtering_headers_is_clean(tmp_path, src):
     'def pick(request, names):\n    return {n: request.headers[n] for n in names}\nh = pick(request, (*_V2, "x-user-id"))\n',
     'u["x-user-id"] = request.headers.get("x-forwarded-user", "")\n',
     'def cid(req: Request):\n    return req.headers.get("x-user-id")\n',
+    'uid = request.headers.get("x-forwarded-user", "")\nclean = uid.strip()\nh["x-user-id"] = clean\n',
+    'h.setdefault("x-user-id", request.headers.get("x-forwarded-user", ""))\n',
+    '_V2 = ("range",)\n_V2 = _V2 + ("x-user-id", "x-channel-id")\nh = {n: request.headers[n] for n in _V2}\n',
+    'from itertools import chain\n_D = ("x-user-id",)\nh = {n: request.headers[n] for n in chain(("range",), _D)}\n',
+    'h = {k.decode(): v.decode() for k, v in request.scope["headers"] if k.decode() not in _HOP}\n',
+    'h["x-user-id"] = request.cookies.get("uid", "")\n',
+    'def cid(r):\n    return r.headers.get("x-user-id", "")\n',
 ])
 def test_r7_gateway_relayed_or_derived_identity_is_flagged(tmp_path, src):
     assert check(tmp_path, "R7-identity", {"services/gateway/app/proxy.py": src})
