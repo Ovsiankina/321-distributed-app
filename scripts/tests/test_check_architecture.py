@@ -576,6 +576,10 @@ JWT_CASES = {
     "except that calls a raising helper": dict(
         pre="def _reject(exc):\n    raise HTTPException(status_code=exc.status_code, headers={})",
         body="    try:\n        require_jwt(request)\n    except HTTPException as exc:\n        _reject(exc)\n    return 1"),
+    "method dispatch, every branch protected, 405 otherwise": dict(
+        body="    if request.method == 'POST':\n        return require_jwt(request)\n    if request.method == 'DELETE':\n        return require_jwt(request)\n    raise HTTPException(405)"),
+    "method dispatch, else branch": dict(body="    if request.method == 'POST':\n        return require_jwt(request)\n    else:\n        return require_jwt(request)"),
+    "guard clause raising before the check": dict(body="    if not request.url:\n        raise HTTPException(404)\n    return require_jwt(request)"),
     "check in one branch, error in the other": dict(body="    if request.method != 'X':\n        require_jwt(request)\n    else:\n        raise HTTPException(401)\n    return 1"),
     "local flag assigned true": dict(pre="def fwd(r, secure):\n    return require_jwt(r) if secure else None", body="    secure = True\n    return fwd(request, secure=secure)"),
 }
@@ -591,6 +595,10 @@ JWT_BAD = {
     "suppress(HTTPException)": dict(pre="import contextlib", body="    with contextlib.suppress(HTTPException):\n        require_jwt(request)\n    return 1"),
     "after the return": dict(body="    return 1\n    require_jwt(request)"),
     "conditional re-raise": dict(body="    try:\n        require_jwt(request)\n    except HTTPException as e:\n        if e.status_code > 500:\n            raise\n    return 1"),
+    "early forward before the check": dict(
+        pre="async def fwd(r): ...", body="    if 'authorization' not in request.headers:\n        return await fwd(request)\n    require_jwt(request)\n    return 1"),
+    "method dispatch, one branch unprotected": dict(
+        pre="async def fwd(r): ...", body="    if request.method == 'POST':\n        return require_jwt(request)\n    if request.method == 'DELETE':\n        return await fwd(request)\n    raise HTTPException(405)"),
     "optional auth, if": dict(body="    if 'authorization' in request.headers:\n        require_jwt(request)\n    return 1"),
     "optional auth, ternary": dict(body="    i = require_jwt(request) if request.headers.get('authorization') else None\n    return 1"),
     "optional auth, and": dict(body="    request.headers.get('authorization') and require_jwt(request)\n    return 1"),
@@ -656,6 +664,39 @@ def test_contract_earlier_catch_all_shadows_specific_route(tmp_path):
     head = 'router = APIRouter(prefix="/api/v2")\n\n'
     f = lambda body: {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": head + body}
     bad_and_good(tmp_path, "CONTRACT-openapi", f(catch + me), f(me + catch))
+
+
+def test_contract_unknown_route_fallbacks_are_not_shadows_and_catch_alls_are_judged_alone(tmp_path):
+    spec = "paths:\n  /api/v2/upload/videos:\n    post:\n      security:\n        - bearer: []\n  /api/v2/auth/me:\n    get:\n      x: 1\n"
+    h404 = '    raise HTTPException(status_code=404)\n'
+    fb = f'from fastapi import APIRouter\nrouter = APIRouter()\n\n@router.api_route("/api/{{path:path}}", methods=["GET", "POST"])\ndef unknown(path):\n{h404}'
+    v2 = lambda up, top="": ('router = APIRouter(prefix="/api/v2")\n\n' + top + '@router.get("/auth/me")\nasync def me(): ...\n\n'
+                             f'@router.api_route("/upload/{{path:path}}", methods=["POST"])\nasync def up(path, request):\n{up}\n')
+    main = "from .routers import fallback, v2\napp.include_router(fallback.router)\napp.include_router(v2.router)\n"
+    f = lambda **kw: {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/fallback.py": fb,
+                      "services/gateway/app/routers/v2.py": v2(**kw), "services/gateway/app/main.py": main}
+    # the `/api/{path:path}` fallback is neither the handler of a secured spec path nor a shadow, even when included first
+    bad_and_good(tmp_path, "CONTRACT-openapi", f(up="    return 1"), f(up="    require_jwt(request)\n    return 1"))
+    fb2 = f'@router.api_route("/{{path:path}}", methods=["GET"])\ndef unknown_v2(path):\n{h404}\n\n'
+    ok = "    require_jwt(request)\n    return 1"
+    # the v2 fallback shadows what its own router declares after it, and nothing when it is last
+    first = f(up=ok, top=fb2)
+    last = {**first, "services/gateway/app/routers/v2.py": v2(up=ok) + "\n\n" + fb2.replace("def unknown_v2", "def unknown_v2")}
+    bad_and_good(tmp_path / "own", "CONTRACT-openapi", first, last)
+
+
+def test_contract_catch_all_gate_evaluated_for_the_spec_path(tmp_path):
+    spec = "paths:\n  /api/v2/auth/me:\n    get:\n      security:\n        - bearer: []\n"
+    py = ('PUBLIC = frozenset({"register", "login"})\nrouter = APIRouter(prefix="/api/v2")\n\n'
+          'def fwd(p, request, *, secure):\n    return require_jwt(request) if secure else None\n\n'
+          '@router.api_route("/auth/{path:path}", methods=["GET"])\nasync def a(path, request):\n    return fwd(path, request, secure={gate})\n')
+    f = lambda gate: {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": py.replace("{gate}", gate)}
+    assert check(tmp_path, "CONTRACT-openapi", f("path not in PUBLIC")) == []
+    assert check(tmp_path / "eq", "CONTRACT-openapi", f('path != "login"')) == []
+    assert check(tmp_path / "unknown", "CONTRACT-openapi", f("path not in other()"))
+    assert check(tmp_path / "public", "CONTRACT-openapi", f('path in PUBLIC'))
+    assert check(tmp_path / "me", "CONTRACT-openapi", f('path == "me"')) == []
+    assert check(tmp_path / "off", "CONTRACT-openapi", f('path == "login"'))
 
 
 def test_contract_single_segment_param_does_not_shadow_deeper_spec_route(tmp_path):

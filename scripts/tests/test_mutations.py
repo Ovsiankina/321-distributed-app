@@ -277,11 +277,20 @@ MUTATIONS = {
    add("services/gateway/app/config.py", "\n\nAUTH_ME_NEEDS_JWT = False\n"),
    sub(V2, '_forward_auth("me", request, needs_jwt=True)', '_forward_auth("me", request, needs_jwt=config.AUTH_ME_NEEDS_JWT)')),
  "R7: Gateway helper gate flag read from a local constant": sub(V2, "    return await _forward_auth(\"me\", request, needs_jwt=True)", "    protect = False\n    return await _forward_auth(\"me\", request, needs_jwt=protect)"),
+ "R7: Gateway helper early forward before the JWT check": sub(
+   V2, HELPER, '    if "authorization" not in request.headers:\n        return await forward_v2(request, upstream_base=config.auth_upstream_base(), path_prefix="/api/auth/", path_suffix=path, timeout_seconds=config.auth_timeout_seconds())\n' + HELPER),
  "CONTRACT: shadowed secured /auth/me by an unprotected catch-all in another router file included first": both(
    add("services/gateway/app/routers/open.py", 'from fastapi import APIRouter, Request\n\nfrom .. import config\nfrom ..proxy import forward_v2\n\nrouter = APIRouter(prefix="/api/v2")\n\n\n@router.get("/auth/{path:path}")\nasync def auth_any(path: str, request: Request):\n    return await forward_v2(request, upstream_base=config.auth_upstream_base(), path_prefix="/api/auth/", path_suffix=path, timeout_seconds=config.auth_timeout_seconds())\n'),
    sub(GMAIN, "from .routers import fallback, v2", "from .routers import fallback, open, v2"),
    sub(GMAIN, "app.include_router(v2.router)", "app.include_router(open.router)\napp.include_router(v2.router)")),
  "CONTRACT: shadowed secured /auth/me by an earlier catch-all": sub(V2, '@router.post("/auth/register")', '@router.api_route("/auth/{path:path}", methods=["GET"])\nasync def auth_any_v2(path: str, request: Request):\n    return await _forward_auth(path, request, needs_jwt=False)\n\n\n@router.post("/auth/register")'),
+ "CONTRACT: shadowed secured /auth/me by an unprotected catch-all declared on app before include_router": both(
+   sub(GMAIN, "app.include_router(metrics.router)", '@app.get("/api/v2/auth/{path:path}")\nasync def auth_any(path: str, request: Request):\n    return await forward_v2(request, upstream_base=config.auth_upstream_base(), path_prefix="/api/auth/", path_suffix=path, timeout_seconds=config.auth_timeout_seconds())\n\n\napp.include_router(metrics.router)'),
+   sub(GMAIN, "from fastapi import FastAPI", "from fastapi import FastAPI, Request"),
+   sub(GMAIN, "from . import metrics", "from . import config, metrics\nfrom .proxy import forward_v2")),
+ "CONTRACT: shadowed every v2 route by the 404 fallback moved to the top of v2.py": both(
+   lambda root: (lambda p: p.write_text(p.read_text()[:p.read_text().index('\n\n@router.api_route(\n    "/{path:path}"')] + "\n"))(root / V2),
+   sub(V2, '@router.post("/auth/register")', '@router.api_route(\n    "/{path:path}",\n    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],\n)\ndef unknown_v2(path: str):\n    raise HTTPException(status_code=404, detail="Route inconnue")\n\n\n@router.post("/auth/register")')),
  "CONTRACT: unspecified route mounted by imported name": lambda root: (
      add("services/gateway/app/routers/extra.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get(\"/admin/users\")\ndef users():\n    return []\n")(root),
      sub("services/gateway/app/main.py", "from .routers import fallback, v2", "from .routers import fallback, v2\nfrom .routers.extra import router as extra_router")(root),
