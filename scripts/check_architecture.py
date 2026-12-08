@@ -236,9 +236,12 @@ def r6_v2_in_gateway(c: Ctx):
         tree = c.py_ast(p)
         if not tree:
             continue
+        consts = str_consts(tree)
         for n in ast.walk(tree):  # real route/router declarations, not docstrings
             if isinstance(n, ast.Call):
                 for a in [*n.args, *(k.value for k in n.keywords)]:
+                    if isinstance(a, ast.Name):
+                        a = ast.Constant(consts.get(a.id), lineno=a.lineno)
                     if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value.startswith("/api/v2"):
                         c.add("R6-v2-in-gateway", p, a.lineno, "/api/v2 route outside services/gateway")
     for path, m, p, ln, _ in routes_in(c, files):  # router prefix + path, e.g. "/api" + "/v2/x"
@@ -277,6 +280,11 @@ def norm(path: str):
     return re.sub(r"\{[^}]*\}", "{}", path)
 
 
+def str_consts(tree):
+    return {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+            and isinstance(n.value.value, str) for t in n.targets if isinstance(t, ast.Name)}
+
+
 def routes_in(c: Ctx, files):
     routes = []  # (path, method, file, line, handler)
     for p in files:
@@ -284,18 +292,20 @@ def routes_in(c: Ctx, files):
         if not tree:
             continue
         prefixes = {}
+        consts = str_consts(tree)
+        val = lambda v: consts.get(v.id) if isinstance(v, ast.Name) else getattr(v, "value", None)
         for n in ast.walk(tree):
             if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call) and isinstance(n.targets[0], ast.Name):
                 for kw in n.value.keywords:
-                    if kw.arg == "prefix" and isinstance(kw.value, ast.Constant):
-                        prefixes[n.targets[0].id] = kw.value.value
+                    if kw.arg == "prefix" and isinstance(val(kw.value), str):
+                        prefixes[n.targets[0].id] = val(kw.value)
         for n in ast.walk(tree):
             if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             for d in n.decorator_list:
                 if not (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.args):
                     continue
-                if not (isinstance(d.args[0], ast.Constant) and isinstance(d.func.value, ast.Name)):
+                if not (isinstance(val(d.args[0]), str) and isinstance(d.func.value, ast.Name)):
                     continue
                 attr = d.func.attr
                 if attr == "api_route":
@@ -305,7 +315,7 @@ def routes_in(c: Ctx, files):
                     methods = [attr]
                 else:
                     continue
-                full = prefixes.get(d.func.value.id, "") + d.args[0].value
+                full = prefixes.get(d.func.value.id, "") + val(d.args[0])
                 for m in methods:
                     routes.append((norm(full), m, p, d.lineno, n))
     return routes
