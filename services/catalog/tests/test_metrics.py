@@ -3,6 +3,8 @@ import base64
 import json
 import logging
 
+import pytest
+
 from prometheus_client.parser import text_string_to_metric_families
 
 JPEG = base64.b64encode(b"\xff\xd8\xff\xd9").decode()
@@ -163,3 +165,12 @@ def test_transient_failure_is_requeued_and_not_counted(client, monkeypatch):
     assert message.settled == "nack(requeue=True)"
     assert _sample(client, "messages_processed_total", **QUEUE) == 0
     assert _sample(client, "messages_rejected_total", **QUEUE) == 0
+
+
+@pytest.mark.parametrize("body", [b"\xff\xfe", b"[1]", b'{"data": "x"}'])
+def test_unreadable_shapes_are_rejected_without_requeue(client, body):
+    message = FakeMessage(body)
+
+    assert _handle(message) == []
+
+    assert message.settled == "reject(requeue=False)"

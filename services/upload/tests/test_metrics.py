@@ -152,3 +152,37 @@ def test_transient_failure_is_requeued_and_not_counted(client, monkeypatch):
     assert message.settled == "nack(requeue=True)"
     assert _sample(client, "messages_processed_total", **QUEUE) == 0
     assert _sample(client, "messages_rejected_total", **QUEUE) == 0
+
+
+def test_non_utf8_message_is_rejected_without_requeue(client):
+    message = FakeMessage(b"\xff\xfe")
+
+    _handle(message)
+
+    assert message.settled == "reject(requeue=False)"
+
+
+def test_consumer_closes_its_connection_when_the_body_raises(client, monkeypatch):
+    import aio_pika
+
+    import app.messaging as messaging
+
+    closed = []
+
+    class Connection:
+        async def channel(self, **_):
+            raise ConnectionError("boom")
+
+        async def close(self):
+            closed.append(1)
+
+    async def connect(_):
+        return Connection()
+
+    monkeypatch.setattr(messaging, "amqp_url", lambda: "amqp://x")
+    monkeypatch.setattr(aio_pika, "connect_robust", connect)
+    try:
+        asyncio.run(messaging.consume_rejected())
+    except ConnectionError:
+        pass
+    assert closed == [1]

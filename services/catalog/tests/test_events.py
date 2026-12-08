@@ -122,6 +122,26 @@ def test_startup_messages_cover_remaining_and_removed_videos():
     ]
 
 
+def test_startup_publication_retries_until_the_broker_answers(monkeypatch):
+    import asyncio
+
+    from app import bus
+
+    calls = []
+
+    async def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise ConnectionError("broker down")
+
+    async def no_sleep(_):
+        pass
+
+    monkeypatch.setattr(bus.asyncio, "sleep", no_sleep)
+    asyncio.run(bus.retrying(flaky))
+    assert len(calls) == 3
+
+
 def test_thumbnail_url_uses_forwarded_prefix(client):
     response = client.get(
         "/api/catalog/videos/test-video-one",
@@ -129,3 +149,134 @@ def test_thumbnail_url_uses_forwarded_prefix(client):
     )
     assert response.status_code == 200
     assert response.json()["thumbnail_url"].startswith("/api/v2/catalog/")
+
+
+def test_duplicate_tags_create_the_video_once(client):
+    SessionLocal, ingest_uploaded = _ingest()
+    message = {
+        "event_id": "evt-dup-tags",
+        "type": "video.uploaded",
+        "data": {
+            "origin": "upload",
+            "video_id": "duptags001",
+            "title": "Demo",
+            "channel_id": "UC1",
+            "tags": ["a", "a"],
+            "duration_seconds": 12,
+            "qualities": ["720p"],
+            "thumbnail_jpeg_base64": JPEG,
+        },
+    }
+    db = SessionLocal()
+    try:
+        assert ingest_uploaded(db, message, lambda kind, data: None) == "published"
+    finally:
+        db.close()
+    assert "duptags001" in [i["id"] for i in client.get("/api/catalog/videos").json()["items"]]
+
+
+class _FakeMessage:
+    body = b'{"event_id": "e", "type": "video.uploaded", "data": {}}'
+
+    def __init__(self):
+        self.settled = None
+
+    async def reject(self, requeue):
+        self.settled = f"reject({requeue})"
+
+    async def nack(self, requeue):
+        self.settled = f"nack({requeue})"
+
+    async def ack(self):
+        self.settled = "ack"
+
+
+def test_integrity_error_is_rejected_without_requeue(monkeypatch):
+    import asyncio
+
+    from sqlalchemy.exc import IntegrityError
+
+    from app import bus
+
+    def boom(*_):
+        raise IntegrityError("insert", {}, Exception("dup"))
+
+    monkeypatch.setattr(bus, "ingest_uploaded", boom)
+    message = _FakeMessage()
+    asyncio.run(bus.handle_uploaded_message(message, None))
+    assert message.settled == "reject(False)"
+
+
+def test_unroutable_startup_batch_is_published_again(monkeypatch):
+    import asyncio
+
+    import aio_pika
+    from aio_pika.exceptions import PublishError
+
+    from app import bus
+
+    sent = []
+    channel_kwargs = {}
+
+    class Exchange:
+        async def publish(self, message, routing_key):
+            if not sent and not Exchange.failed:
+                Exchange.failed = True
+                raise PublishError("unroutable", None)
+            sent.append(routing_key)
+
+    Exchange.failed = False
+
+    class Channel:
+        async def declare_exchange(self, *a, **k):
+            return Exchange()
+
+    class Connection:
+        async def channel(self, **kwargs):
+            channel_kwargs.update(kwargs)
+            return Channel()
+
+        async def close(self):
+            pass
+
+    async def connect(_):
+        return Connection()
+
+    async def no_sleep(_):
+        pass
+
+    monkeypatch.setenv("CATALOG_AMQP_URL", "amqp://x")
+    monkeypatch.setattr(aio_pika, "connect_robust", connect)
+    monkeypatch.setattr(bus.asyncio, "sleep", no_sleep)
+    pairs = [("video.published", {"video_id": "v"})]
+    asyncio.run(bus.retrying(lambda: bus.publish_messages(pairs)))
+    assert sent == ["video.published"]
+    assert channel_kwargs["on_return_raises"] is True
+
+
+def test_consumer_closes_its_connection_when_the_body_raises(monkeypatch):
+    import asyncio
+
+    import aio_pika
+
+    from app import bus
+
+    closed = []
+
+    class Connection:
+        async def channel(self, **_):
+            raise ConnectionError("boom")
+
+        async def close(self):
+            closed.append(1)
+
+    async def connect(_):
+        return Connection()
+
+    monkeypatch.setenv("CATALOG_AMQP_URL", "amqp://x")
+    monkeypatch.setattr(aio_pika, "connect_robust", connect)
+    try:
+        asyncio.run(bus.consume_uploaded())
+    except ConnectionError:
+        pass
+    assert closed == [1]
