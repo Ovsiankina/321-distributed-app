@@ -57,7 +57,7 @@ subjects:
 ---
 # Seul Service joignable de l'extérieur. Il n'expose que `web` et `websecure` :
 # l'entrée `metrics`, qui porte /metrics et /ping, reste interne au cluster.
-# Grafana n'est jamais exposé ici : il s'atteint par port-forward.
+# Prometheus n'est jamais exposé ici : il s'atteint par port-forward.
 apiVersion: v1
 kind: Service
 metadata:

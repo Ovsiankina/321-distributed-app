@@ -51,7 +51,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
 
         stream321 = softwareSystem "Stream321" "Plateforme de streaming vidéo : catalogue, lecture, favoris et mise en ligne de vidéos." {
             spa = container "Application web" "SPA : accueil, recherche, lecteur, connexion, favoris, upload. N'appelle que /api/v2." "React, TypeScript, servie par nginx" "WebApp"
-            gateway = container "API Gateway" "Point d'entrée unique : route /api/v2 vers Auth, Catalog et Média (JWT validé, Range relayé)." "Python 3.12, FastAPI, httpx, aio-pika" "Gateway"
+            gateway = container "API Gateway" "Point d'entrée unique : route /api/v2 vers Auth, Catalog et Média (JWT validé, Range relayé)." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway"
             auth = container "Service Auth" "Comptes, émission des JWT (Ed25519), favoris ; garde une copie locale des vidéos connues." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Service,Evenements"
             authDb = container "Base Auth" "Tables users, favorites et video_refs (copie alimentée par les événements)." "MariaDB 11" "Database"
             catalog = container "Service Catalog" "Métadonnées, recherche et miniatures (stockées en base) ; valide les vidéos annoncées par le bus." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Service,Evenements"
@@ -92,7 +92,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
                     }
                 }
                 ns = deploymentNode "stream321" "Namespace de l'application. Chaque Deployment et StatefulSet est exposé par un Service ClusterIP." "Namespace" {
-                    config = infrastructureNode "ConfigMap stream321-config" "URL des services par le DNS du cluster (ex. http://catalog:8002), exchange stream321.events." "ConfigMap"
+                    config = infrastructureNode "ConfigMap stream321-config" "URL des services par le DNS du cluster (ex. http://catalog:8002) et réglages JWT de la passerelle." "ConfigMap"
                     secret = infrastructureNode "Secret stream321-secrets" "Clés JWT Ed25519, identifiants des bases MariaDB et de RabbitMQ." "Secret"
                     ingress = infrastructureNode "Traefik" "Proxy inverse et répartiteur de charge : seule entrée externe (Service LoadBalancer), termine TLS." "Traefik 3, Ingress Controller, 2 réplicas"
                     spaDep = deploymentNode "spa" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {

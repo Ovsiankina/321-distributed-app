@@ -27,6 +27,9 @@ spec:
       app.kubernetes.io/name: media
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8003"
       labels:
         app.kubernetes.io/name: media
         app.kubernetes.io/part-of: stream321

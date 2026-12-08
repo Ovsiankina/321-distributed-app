@@ -40,10 +40,10 @@ spec:
               containerPort: 80
           readinessProbe:
             httpGet:
-              path: /
+              path: /health
               port: http
           livenessProbe:
             httpGet:
-              path: /
+              path: /health
               port: http
             failureThreshold: 6

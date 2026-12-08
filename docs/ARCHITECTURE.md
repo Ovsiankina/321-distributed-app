@@ -63,7 +63,7 @@ nouveau code. Le code existant qui les enfreint est listé en
 | R5 | **Les fichiers vidéo ne passent jamais par le bus.** Un message porte des métadonnées et, au plus, une miniature JPEG de 256 ko. | décision d'équipe |
 | R6 | **La v1 de l'API est retirée (étape 14) ; toute évolution se fait sous `/api/v2`.** Les services ne connaissent pas la version : la Gateway retire `/v2` avant de transmettre. | cours 01, strangler pattern (p.24) |
 | R7 | **La Gateway vérifie le JWT en v2** et transmet l'identité aux services par `X-User-Id` et `X-Channel-Id`. Un en-tête d'identité envoyé par le client n'atteint jamais un service. | cours 01, tâches communes de la Gateway (p.14) |
-| R8 | **Pas de code partagé entre services.** Chaque service garde sa propre copie des petits modules communs (`messaging.py`), sa propre image et ses propres dépendances : il reste déployable seul. | cours 01, indépendance des services (p.10) |
+| R8 | **Pas de code partagé entre services.** Chaque service garde sa propre copie des petits modules communs (le module du bus, `bus.py` ou `messaging.py`), sa propre image et ses propres dépendances : il reste déployable seul. | cours 01, indépendance des services (p.10) |
 | R9 | **Tout outil, dépendance ou runtime s'installe et tourne dans un conteneur Docker basé sur Ubuntu**, sans réglage propre à une machine. | [`CONTRIBUTING.md`](../CONTRIBUTING.md), règle 1 |
 
 **Conteneurs Python (R9).** Les microservices applicatifs utilisent l'image
@@ -84,7 +84,7 @@ Neuf conteneurs (au sens C4) forment Stream321.
 | Conteneur | Rôle | Stack | Code | Port |
 |-----------|------|-------|------|------|
 | Application web | SPA : accueil, recherche, lecteur, connexion, favoris, envoi de vidéo | React, TypeScript, servie par nginx | `frontend/` | 80 |
-| API Gateway | Point d'entrée unique. Sert `/api/v2`, vérifie le JWT, route vers les services, transmet `Range`, diffuse les corps en flux. N'agrège pas de réponses, ne contient pas de logique métier. | Python 3.12, FastAPI, httpx, aio-pika | `services/gateway/` | 8000 |
+| API Gateway | Point d'entrée unique. Sert `/api/v2`, vérifie le JWT, route vers les services, transmet `Range`, diffuse les corps en flux. N'agrège pas de réponses, ne contient pas de logique métier. | Python 3.12, FastAPI, httpx, PyJWT | `services/gateway/` | 8000 |
 | Service Auth | Comptes, émission du JWT (Ed25519), favoris. Garde `video_refs`, sa copie locale des vidéos connues. | Python 3.12, FastAPI, SQLAlchemy, PyJWT, aio-pika | `services/auth/` | 8001 |
 | Base Auth | Tables `users`, `favorites`, `video_refs`, `processed_events` | MariaDB 11 | | 3306 |
 | Service Catalog | Métadonnées, recherche, miniatures servies depuis sa base. N'accède à aucun fichier vidéo. | Python 3.12, FastAPI, SQLAlchemy, aio-pika | `services/catalog/` | 8002 |
@@ -218,7 +218,6 @@ Namespace `observability` :
 | Objet | Nom | Remarque |
 |-------|-----|----------|
 | StatefulSet + PVC + Service, 1 réplica | `prometheus` | collecte et garde les métriques |
-| Secret | `observability-secrets` | identifiants propres à ce namespace ; jamais versionné |
 
 - Le Service de Traefik est le seul de type `LoadBalancer`. Tous les autres
   sont `ClusterIP` ; aucun n'est de type `NodePort`.
@@ -257,11 +256,11 @@ restent sur la sortie standard des pods (`kubectl logs`).
 
 ## État actuel et cible
 
-Le code n'est pas encore à la cible. Avant de modifier un service, vérifier
-ce qui existe sur la branche de travail.
+Le code atteint la cible réduite par le PO (branche `feature/final-stretch`,
+2026-12-08). Reste à valider le déploiement sur un cluster kind.
 
 - **API Gateway** : sert la v2 seule (la v1 est retirée), avec JWT et `Range`.
-- **Service Auth** : pas encore de favoris, de `video_refs` ni de bus (en cours).
+- **Service Auth** : favoris, `video_refs` et abonnement au bus (`auth.video-events`).
 - **Service Catalog** : consomme `video.uploaded`, publie `video.published`,
   `video.removed` et `video.rejected`, miniatures dans sa base.
 - **Service Média** (`services/upload`) : envoi (202), miniature, lecture (206)
@@ -270,14 +269,9 @@ ce qui existe sur la branche de travail.
   avec Prometheus.
 - **Application web** : appelle uniquement la v2.
 
-Écarts restants, à corriger et à ne pas reproduire :
-
-| Écart | Où | Règle | Étape de migration |
-|-------|----|-------|--------------------|
-| La SPA contourne la Gateway | `frontend/vite.config.ts`, proxy `/api` vers le port 8002 | R1 | 1 |
-| Code mort à supprimer : lecture des fichiers vidéo et création des miniatures par le Catalog | `services/catalog/app/media.py` | R4 | 10 |
-
-L'envoi n'appelle plus le Catalog (R2 respectée).
+Aucun écart connu aux règles. Les anciens écarts (proxy Vite vers le Catalog,
+lecture des fichiers par le Catalog, appel de l'envoi au Catalog) sont corrigés ;
+`scripts/check_architecture.py` empêche leur retour.
 
 L'ordre des travaux est le
 [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration) : dix-huit

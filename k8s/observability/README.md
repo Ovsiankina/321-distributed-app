@@ -54,7 +54,7 @@ spec:
 | `auth` | `"8001"` | | |
 | `catalog` | `"8002"` | | |
 | `media` | `"8003"` | | |
-| `rabbitmq` | `"15692"` | `/metrics/per-object` | Plugin `rabbitmq_prometheus`, déjà actif dans l'image officielle. `/metrics` ne donne que des totaux ; `/metrics/per-object` donne la longueur de chaque queue, dont `logstash.logs`. |
+| `rabbitmq` | `"15692"` | `/metrics/per-object` | Plugin `rabbitmq_prometheus`, déjà actif dans l'image officielle. `/metrics` ne donne que des totaux ; `/metrics/per-object` donne la longueur de chaque queue (`catalog.video-uploaded`, `auth.video-events`, `media.video-rejected`). |
 | `traefik` | port de ses métriques | | Option `--metrics.prometheus=true` (étape 13) |
 
 ## Métriques des services
@@ -74,5 +74,5 @@ PromQL :
 sum by (app, route) (rate(http_requests_total[5m]))
 sum by (app) (rate(http_requests_total{status=~"5.."}[5m]))
 histogram_quantile(0.95, sum by (app, route, le) (rate(http_request_duration_seconds_bucket[5m])))
-rabbitmq_queue_messages_ready{queue="logstash.logs"}
+rabbitmq_queue_messages_ready{queue="catalog.video-uploaded"}
 ```

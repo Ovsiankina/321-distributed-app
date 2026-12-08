@@ -52,7 +52,7 @@ lecture des Ingress, Deployment à 2 réplicas, Service `LoadBalancer`.
 `ingress/ingress.yaml` : les deux seules routes, `/api` et `/`.
 
 - Traefik ne remplace pas la Gateway : il route selon le préfixe du chemin, la
-  Gateway garde le JWT, le routage `/api/v2` et le cache.
+  Gateway garde le JWT et le routage `/api/v2`.
 - Le middleware `buffering` n'est pas activé : les corps traversent Traefik en
   flux. `respondingTimeouts.readTimeout` est relevé à `3600s` pour couvrir un
   envoi de 2 Go, le défaut de 60 s coupant l'envoi.

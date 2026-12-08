@@ -27,6 +27,9 @@ spec:
       app.kubernetes.io/name: catalog
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8002"
       labels:
         app.kubernetes.io/name: catalog
         app.kubernetes.io/part-of: stream321
