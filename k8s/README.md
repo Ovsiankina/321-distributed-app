@@ -59,6 +59,10 @@ lecture des Ingress, Deployment à 2 réplicas, Service `LoadBalancer`.
 - Les métriques Prometheus sont servies par l'entrée `metrics` (port 9100), qui
   n'est pas publiée par le Service `LoadBalancer` : `/metrics` et `/ping` ne
   sont joignables que depuis le cluster.
+- Prometheus collecte Traefik sur le port 9100 (annotation `prometheus.io/port`),
+  par la même découverte de pods que les services de `stream321`.
+- Prometheus collecte RabbitMQ sur le port 15692, servi par le plugin
+  `rabbitmq_prometheus` activé par le ConfigMap `rabbitmq-plugins`.
 - Traefik termine TLS sur l'entrée `websecure` (443), avec le certificat du
   Secret `stream321-tls`. Le certificat est autosigné : le navigateur avertit,
   et l'équipe reste libre de remplacer le Secret par un certificat signé sans
