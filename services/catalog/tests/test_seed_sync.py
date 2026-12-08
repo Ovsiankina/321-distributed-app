@@ -196,3 +196,38 @@ def test_database_lock_refuses_when_already_held():
     except BlockingIOError:
         refused = True
     assert refused
+
+
+def test_startup_sync_rewrites_pre_hls_upload_rows_to_hls(client):
+    from app.db import SessionLocal
+    from app.models import Video
+    from app.seed import sync_catalog_on_startup
+
+    db = SessionLocal()
+    try:
+        db.add(
+            Video(
+                id="old-upload",
+                channel_id="UCX",
+                title="Avant HLS",
+                description="",
+                thumbnail_path="",
+                duration_seconds=3,
+                featured=False,
+                qualities='["720p"]',
+                subtitle_langs="[]",
+                stream_modes='["mp4"]',
+                subtitle_formats="[]",
+                source="upload",
+            )
+        )
+        db.commit()
+        sync_catalog_on_startup(db)
+        db.expire_all()
+        assert db.get(Video, "old-upload").stream_modes == '["hls"]'
+    finally:
+        db.close()
+
+    response = client.get("/api/catalog/videos")
+    assert response.status_code == 200
+    assert "old-upload" in {item["id"] for item in response.json()["items"]}
