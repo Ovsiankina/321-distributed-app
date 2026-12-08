@@ -319,14 +319,14 @@ def test_r1_client_nginx_proxy_pass(tmp_path):
 
 
 @pytest.mark.parametrize("code", [
-    "import http.client\n", "from http import client\n", "import urllib\n", "import urllib.parse\n",
+    "import http.client\n", "from http import client\n", "import urllib\n", "import urllib.request\n",
     "import socket\n", "import httpx\n", "import requests\n", "import aiohttp\n",
 ])
 def test_r2_forbidden_imports(tmp_path, code):
     bad_and_good(
         tmp_path, "R2-no-http",
         {"services/upload/app/x.py": code},
-        {"services/upload/app/x.py": "import http\nimport json\n", "services/gateway/app/g.py": code,
+        {"services/upload/app/x.py": "import http\nimport json\nfrom urllib.parse import quote\n", "services/gateway/app/g.py": code,
          "services/upload/tests/test_x.py": code},
     )
 
@@ -468,6 +468,7 @@ def test_r5_no_video_key_in_payload(tmp_path):
         {"services/upload/app/x.py": 'await publish_event("video.uploaded", {"video_id": v, "title": t})\n'},
     )
     assert check(tmp_path / "kw", "R5-no-video-on-bus", {"services/upload/app/x.py": "publish(video_bytes=b)\n"})
+    assert not check(tmp_path / "print", "R5-no-video-on-bus", {"services/upload/app/x.py": "print(e, file=sys.stderr)\n"})
 
 
 def test_r7_authorization_header_outside_gateway(tmp_path):

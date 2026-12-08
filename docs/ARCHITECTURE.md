@@ -257,7 +257,7 @@ restent sur la sortie standard des pods (`kubectl logs`).
 ## État actuel et cible
 
 Le code atteint la cible réduite par le PO (branche `feature/final-stretch`,
-2026-12-08). Reste à valider le déploiement sur un cluster kind.
+2026-12-08), vérifiée sur un cluster kind.
 
 - **API Gateway** : sert la v2 seule (la v1 est retirée), avec JWT et `Range`.
 - **Service Auth** : favoris, `video_refs` et abonnement au bus (`auth.video-events`).
@@ -271,7 +271,8 @@ Le code atteint la cible réduite par le PO (branche `feature/final-stretch`,
 
 Aucun écart connu aux règles. Les anciens écarts (proxy Vite vers le Catalog,
 lecture des fichiers par le Catalog, appel de l'envoi au Catalog) sont corrigés ;
-`scripts/check_architecture.py` empêche leur retour.
+`scripts/check_architecture.py` détecte leur retour sous leur forme connue
+(tests de mutation) ; il ne remplace pas la revue.
 
 L'ordre des travaux est le
 [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration) : dix-huit

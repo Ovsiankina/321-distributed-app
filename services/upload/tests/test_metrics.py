@@ -186,3 +186,32 @@ def test_consumer_closes_its_connection_when_the_body_raises(client, monkeypatch
     except ConnectionError:
         pass
     assert closed == [1]
+
+
+def test_publish_fails_loudly_when_no_queue_is_bound(client, monkeypatch):
+    import aio_pika
+
+    import app.messaging as messaging
+
+    seen = {}
+
+    class Connection:
+        async def channel(self, **kwargs):
+            seen.update(kwargs)
+            raise ConnectionError("stop after channel()")
+
+        async def close(self):
+            pass
+
+    async def connect(_):
+        return Connection()
+
+    monkeypatch.setattr(messaging, "amqp_url", lambda: "amqp://x")
+    monkeypatch.setattr(aio_pika, "connect_robust", connect)
+    try:
+        asyncio.run(messaging.publish_event("video.uploaded", {"video_id": "v"}))
+    except ConnectionError:
+        pass
+    # an unroutable video.uploaded must raise (503), never vanish behind a 202
+    assert seen.get("on_return_raises") is True
+    assert seen.get("publisher_confirms") is True

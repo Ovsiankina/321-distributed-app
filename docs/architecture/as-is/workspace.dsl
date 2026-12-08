@@ -12,7 +12,7 @@
 //
 // Les positions reprennent celles de to-be/workspace.dsl : asis-c2 et tobe-c2
 // se comparent côte à côte. Aucun écart connu à la cible ;
-// scripts/check_architecture.py le vérifie à chaque PR.
+// scripts/check_architecture.py détecte les écarts connus à chaque PR.
 //
 // Valider et dessiner (depuis la racine du dépôt) :
 //   c4rizer validate docs/architecture/as-is/workspace.dsl
@@ -32,7 +32,7 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
             auth = container "Service Auth" "Comptes, JWT (Ed25519), favoris ; garde video_refs, copie locale des vidéos tenue par le bus." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Evenements"
             authDb = container "Base Auth" "Tables users, favorites, video_refs et processed_events." "MariaDB 11" "Database"
             catalog = container "Service Catalog" "Métadonnées, recherche, miniatures en base. Consomme video.uploaded ; publie published, removed, rejected." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Evenements"
-            catalogDb = container "Base Catalog" "Tables videos (miniature en colonne thumbnail_jpeg) et tags." "MariaDB 11" "Database"
+            catalogDb = container "Base Catalog" "Tables videos (miniature en colonne thumbnail_jpeg), tags et processed_events." "MariaDB 11" "Database"
             media = container "Service Média" "Code dans services/upload. Reçoit (202), crée la miniature, publie video.uploaded, sert les MP4 (206)." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Evenements"
             broker = container "Bus de messages" "MOM : exchange stream321.events, une file durable par abonné. Journaux sur la sortie standard des pods." "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Evenements"
             videoStore = container "Stockage vidéo" "Fichiers MP4, privés au Service Média." "Volume media-videos (PVC dans Kubernetes)" "Storage"
@@ -57,7 +57,7 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
         auth -> broker "Consomme video.published et video.removed" "AMQP" "Async"
 
         prod = deploymentEnvironment "Production" {
-            cluster = deploymentNode "Cluster Kubernetes" "Cluster kind (deploy/kind). Services ClusterIP, sauf Traefik (LoadBalancer)." "Kubernetes" {
+            cluster = deploymentNode "Cluster Kubernetes" "Base k8s/ (l'overlay deploy/kind réduit Traefik et Média à 1 réplica, PVC RWO). Services ClusterIP, sauf Traefik." "Kubernetes" {
                 obs = deploymentNode "observability" "Namespace d'observabilité : Prometheus seulement." "Namespace" {
                     prometheusSts = deploymentNode "prometheus" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
                         prometheus = infrastructureNode "Prometheus" "Découvre les pods par l'API Kubernetes et interroge /metrics de chacun (pull)." "Prometheus" "Observability"
@@ -67,7 +67,7 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
                     config = infrastructureNode "ConfigMap stream321-config" "URL des services par le DNS du cluster et réglages JWT de la passerelle." "ConfigMap"
                     secret = infrastructureNode "Secret stream321-secrets" "Clés JWT Ed25519, identifiants MariaDB et RabbitMQ." "Secret"
                     ingress = infrastructureNode "Traefik" "Seule entrée externe (Service LoadBalancer), termine TLS." "Traefik 3, 2 réplicas"
-                    spaDep = deploymentNode "spa" "nginx, sondes sur /." "Deployment" {
+                    spaDep = deploymentNode "spa" "nginx, sondes sur /health." "Deployment" {
                         instances 2
                         spaPod = containerInstance spa
                     }

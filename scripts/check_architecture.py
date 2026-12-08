@@ -71,6 +71,8 @@ def imported_modules(tree):
 
 
 def bad_http(mod: str) -> bool:
+    if mod.startswith("urllib.parse"):  # string helpers, no network
+        return False
     return mod.split(".")[0] in HTTP_TOP or mod == "http.client" or mod.startswith("http.client.")
 
 
@@ -143,8 +145,8 @@ def r1_ingress(c: Ctx):
             continue
         name = doc_name(unit)
         for i, line in enumerate(unit.splitlines()):
-            m = re.search(r"\b(hostNetwork:\s*true|hostPort|NodePort|nodePort)\b", nocomment(line))
-            if m and not (m.group(1) == "hostPort" and name == "traefik"):
+            m = re.search(r"\b(hostNetwork:\s*true|hostPort|NodePort|nodePort|LoadBalancer)\b", nocomment(line))
+            if m and not (m.group(1) in ("hostPort", "LoadBalancer") and name == "traefik"):
                 c.add("R1-ingress", p, base + i, f"{m.group(1).split(':')[0]} exposes a workload outside the Ingress")
     for p, doc, base in k8s_docs(c):
         kind = re.search(r"^kind:\s*(\w+)", doc, re.M)
@@ -428,6 +430,10 @@ def bus_contract(c: Ctx):
             for k in keys:
                 if isinstance(k, ast.Constant) and isinstance(k.value, str) and k.value not in ROUTING_KEYS:
                     c.add("BUS-contract", p, k.lineno, f"routing key {k.value!r} not in the bus contract")
+            if fn in ("iterator", "consume") and any(
+                k.arg == "no_ack" and isinstance(k.value, ast.Constant) and k.value.value is True for k in n.keywords
+            ):
+                c.add("BUS-contract", p, n.lineno, "consumers ack manually after commit: no_ack=True is forbidden")
             if fn in ("declare_queue", "declare_exchange"):
                 d = next((k.value for k in n.keywords if k.arg == "durable"), None)
                 if not (isinstance(d, ast.Constant) and d.value is True):
@@ -461,7 +467,7 @@ def r5_no_video_on_bus(c: Ctx):
         tree = c.py_ast(p)
         for n in ast.walk(tree) if tree else ():
             keys = [(k.value, k.lineno) for k in getattr(n, "keys", []) if isinstance(k, ast.Constant)]
-            if isinstance(n, ast.Call):
+            if isinstance(n, ast.Call) and "publish" in ast.unparse(n.func):
                 keys += [(k.arg, n.lineno) for k in n.keywords]
             for key, ln in keys:
                 if key in ("file", "video_bytes"):

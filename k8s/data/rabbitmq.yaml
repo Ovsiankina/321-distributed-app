@@ -48,6 +48,7 @@ spec:
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "15692"
+        prometheus.io/path: "/metrics/per-object"
     spec:
       containers:
         - name: rabbitmq

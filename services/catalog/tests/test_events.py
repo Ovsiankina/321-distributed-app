@@ -306,3 +306,21 @@ def test_redelivery_republishes_rejection_when_no_video_exists(client):
         db.close()
     assert status == "duplicate"
     assert published == [("video.rejected", {"video_id": "lost", "reason": "invalid_metadata"})]
+
+
+def test_redelivered_unknown_dataset_file_is_never_rejected(client):
+    SessionLocal, ingest_uploaded = _ingest()
+    message = {
+        "event_id": "evt-dataset-unknown",
+        "type": "video.uploaded",
+        "data": {"origin": "dataset", "video_id": "not-in-fixture", "thumbnail_jpeg_base64": JPEG},
+    }
+    db = SessionLocal()
+    try:
+        ingest_uploaded(db, message, lambda kind, data: None)
+        published = []
+        status = ingest_uploaded(db, message, lambda kind, data: published.append((kind, data)))
+    finally:
+        db.close()
+    assert status == "duplicate"
+    assert published == []
