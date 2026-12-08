@@ -65,6 +65,8 @@ MUTATIONS = {
  "PO: Grafana Deployment in the kind overlay": add("deploy/kind/grafana.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: grafana\nspec:\n  template:\n    spec:\n      containers:\n        - name: grafana\n          image: grafana/grafana:11\n"),
  "PO: stream321.logs exchange published by the Gateway": add("services/gateway/app/logbus.py", "async def ship(channel, body):\n    ex = await channel.get_exchange('stream321.logs')\n    await ex.publish(body, routing_key='')\n"),
  "New microservice services/recommendation": add("services/recommendation/app/main.py", "from fastapi import FastAPI\napp = FastAPI()\n"),
+ "New microservice: recommender runs as a second container in the catalog pod": sub("k8s/apps/catalog.yaml",
+   "      containers:\n", "      containers:\n        - name: recommender\n          image: stream321/recommender:dev\n"),
  "CONTROL: SPA calls /api/catalog (lint must fail)": add("frontend/src/lib/direct.ts", "export const v1 = () => fetch('/api/catalog/videos')\n"),
 }
 

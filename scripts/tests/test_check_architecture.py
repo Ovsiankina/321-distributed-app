@@ -459,6 +459,13 @@ def test_no_new_service(tmp_path):
         {"deploy/kind/g.yaml": wl.format(n="grafana")},
         {"k8s/apps/media.yaml": wl.format(n="media")},
     )
+    pod = "kind: Deployment\nmetadata:\n  name: catalog\nspec:\n  template:\n    spec:\n      {k}:\n        - name: {c}\n          ports:\n            - name: http\n"
+    for k in ("containers", "initContainers"):
+        bad_and_good(
+            tmp_path / k, "NO-NEW-SERVICE",
+            {"k8s/apps/catalog.yaml": pod.format(k=k, c="recommender")},
+            {"k8s/apps/catalog.yaml": pod.format(k=k, c="catalog")},
+        )
 
 
 def test_r5_no_video_key_in_payload(tmp_path):
