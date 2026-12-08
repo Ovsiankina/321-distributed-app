@@ -94,30 +94,45 @@ def nocomment(line: str) -> str:
     return re.sub(r"(^|\s)#.*", "", line)
 
 
+_R1_SINK = r"""\b(?:fetch|EventSource|WebSocket|loadSource|axios\.?\w*)\(|\bsrc\s*=\s*\{?|\.open\(\s*['"`]\w+['"`]\s*,"""
+
+
 def r1_client(c: Ctx):
     for p in c.files("frontend/src/**/*"):
         if p.suffix not in {".ts", ".tsx", ".js", ".jsx", ".vue", ".html", ".css"}:
             continue
         for i, line in c.lines(p):
             # a module specifier (`from '../api/x'`, `import('./x')`) is not a call
-            line = re.sub(r"""\b(from\s+|import\s*\(?\s*|require\(\s*)(['"])[^'"]*\2""", "", line)
-            if re.search(r"(?<!\w)/api/(?!v2(?![\w-]))", line):
+            line = re.sub(r"""\b(from\s+|import\s*\(?\s*|require\(\s*|vi\.\w+\(\s*)(['"])[^'"]*\2""", "", line)
+            if re.search(r"(?<!\w)/api/(?!v2(?![\w-]))|://[^\s'\"`/]+/api/(?!v2(?![\w-]))", line):
                 c.add("R1-client", p, i, "SPA calls a non-/api/v2 path")
-            if re.search(r"""['"`]//[\w$-]""", line) or re.search(r":800[0-3]\b", line) or any(
+            if re.search(r"""['"`]//[\w$-]""", line) or re.search(r":800[0-3]\b", line) or re.search(
+                # a bare scheme or `}//` followed by a host that is not location.host: the origin is built in code
+                r"""['"`](?:(?:https?|wss?):)?//['"`](?!\s*\+\s*location\.host)|\}//\$\{(?!location\.host)""", line
+            ) or any(
                 # shortcut: a link kept in a variable is allowed; a loaded one is caught by loader or host; vitest files may name localhost
-                not m.group(1).startswith("www.w3.org/") and (
-                    re.search(r"(\b(fetch|EventSource|axios\.?\w*)\(|\bsrc\s*=\s*\{?|\.open\(\s*['\"`]\w+['\"`]\s*,)\s*['\"`]$", line[: m.start()])
+                not m.group(1).startswith(("www.w3.org/", "${location.")) and (
+                    re.search(_R1_SINK + r"\s*['\"`]$", line[: m.start()])
+                    or m.group(1).startswith("${")
                     or re.match(r"(localhost|127\.0\.0\.1)" if not re.search(r"\.(test|spec)\.", p.name) else r"(auth|catalog|gateway|media|upload|rabbitmq)\b", m.group(1))
                     or re.match(r"(auth|catalog|gateway|media|upload|rabbitmq)\b", m.group(1))
                 )
                 for m in re.finditer(r"(?:https?|wss?)://([^\s'\"`)]+)", line)
             ):
                 c.add("R1-client", p, i, "SPA names an absolute URL or a service port, only /api/v2 is allowed")
-        # shortcut: a URL kept in a const is caught only when fetch(NAME ...) or fetch(`${NAME} ...`) appears in the same file
+        # an absolute origin kept in a const (or a name derived from it) is flagged when it reaches a sink anywhere in the file
         lines = list(c.lines(p))
         for i, line in lines:
-            m = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*['\"`]https?://", line)
-            if m and any(re.search(r"\bfetch\(\s*[`'\"]?(\$\{)?" + m.group(1) + r"\b", l) for _, l in lines):
+            m = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)(?:\s*:[^=]+)?\s*=\s*['\"`](?:(?:https?|wss?):)?//", line)
+            if not m:
+                continue
+            names = {m.group(1)}
+            for _ in lines:  # propagate through `const url = NAME + ...`
+                for _, l in lines:
+                    d = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)(?:\s*:[^=]+)?\s*=(.*)", l)
+                    if d and any(re.search(rf"\b{n}\b", d.group(2)) for n in names):
+                        names.add(d.group(1))
+            if any(re.search(_R1_SINK, l) and any(re.search(rf"\b{n}\b", l) for n in names) for _, l in lines):
                 c.add("R1-client", p, i, "SPA names an absolute URL or a service port, only /api/v2 is allowed")
     nginx = c.root / "frontend/nginx.conf"
     if nginx.exists():
