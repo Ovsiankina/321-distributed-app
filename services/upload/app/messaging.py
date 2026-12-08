@@ -94,13 +94,16 @@ async def consume_rejected() -> None:
     import aio_pika
 
     connection = await aio_pika.connect_robust(url)
-    channel = await connection.channel()
-    await channel.set_qos(prefetch_count=5)
-    exchange = await channel.declare_exchange(
-        "stream321.events", aio_pika.ExchangeType.TOPIC, durable=True
-    )
-    queue = await channel.declare_queue(QUEUE, durable=True)
-    await queue.bind(exchange, routing_key="video.rejected")
-    async with queue.iterator() as messages:
-        async for message in messages:
-            await handle_rejected_message(message)
+    try:
+        channel = await connection.channel()
+        await channel.set_qos(prefetch_count=5)
+        exchange = await channel.declare_exchange(
+            "stream321.events", aio_pika.ExchangeType.TOPIC, durable=True
+        )
+        queue = await channel.declare_queue(QUEUE, durable=True)
+        await queue.bind(exchange, routing_key="video.rejected")
+        async with queue.iterator() as messages:
+            async for message in messages:
+                await handle_rejected_message(message)
+    finally:
+        await connection.close()

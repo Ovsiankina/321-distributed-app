@@ -84,8 +84,8 @@ def ingest_uploaded(db: Session, message: dict, publish: Publisher) -> str:
         video.source = "upload"
         video.thumbnail_jpeg = thumb
         video.tag_rows.clear()
-    for tag in data.get("tags") or []:
-        db.add(Tag(tag=str(tag), video_id=video_id))
+    for tag in dict.fromkeys(str(t) for t in data.get("tags") or []):
+        db.add(Tag(tag=tag, video_id=video_id))
     db.add(ProcessedEvent(event_id=event_id))
     db.commit()
     publish(

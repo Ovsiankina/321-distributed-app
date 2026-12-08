@@ -160,3 +160,29 @@ def test_non_utf8_message_is_rejected_without_requeue(client):
     _handle(message)
 
     assert message.settled == "reject(requeue=False)"
+
+
+def test_consumer_closes_its_connection_when_the_body_raises(client, monkeypatch):
+    import aio_pika
+
+    import app.messaging as messaging
+
+    closed = []
+
+    class Connection:
+        async def channel(self, **_):
+            raise ConnectionError("boom")
+
+        async def close(self):
+            closed.append(1)
+
+    async def connect(_):
+        return Connection()
+
+    monkeypatch.setattr(messaging, "amqp_url", lambda: "amqp://x")
+    monkeypatch.setattr(aio_pika, "connect_robust", connect)
+    try:
+        asyncio.run(messaging.consume_rejected())
+    except ConnectionError:
+        pass
+    assert closed == [1]
