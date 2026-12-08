@@ -736,23 +736,69 @@ def r7_identity(c: Ctx):
             if re.search(r"dict\(\s*request\.headers|\*\*\s*request\.headers|request\.headers\.(items|raw|keys|multi_items|copy)\b", line):
                 c.add("R7-identity", p, i, "gateway forwards client headers wholesale")
         tree = c.py_ast(p) or ast.Module([], [])
-        lits = {}  # literal collection -> name it is bound to ("" when unnamed)
+        # data flow: a client header named x-user-* / x-channel-id read from request.headers, literally or through a loop variable
+        env = {}  # "NAME" / "cfg.attr" -> assigned value, to resolve a collection through constants and attributes
         for n in ast.walk(tree):
             if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
-                t = n.targets[0] if isinstance(n, ast.Assign) else n.target
-                for v in ast.walk(n.value):
-                    lits.setdefault(v, t.id if isinstance(t, ast.Name) else "")
-        iterated = {g.iter for n in ast.walk(tree) for g in (getattr(n, "generators", None) or ([n] if isinstance(n, ast.For) else []))}
-        for n in ast.walk(tree):  # the whitelist must not relay a client-supplied identity
-            if not isinstance(n, (ast.Tuple, ast.List, ast.Set)) or not all(isinstance(k, ast.Constant) and isinstance(k.value, str) for k in n.elts):
-                continue  # a (name, value) pair is the Gateway setting a header
-            name = lits.get(n, "")
-            # shortcut: a deny list is recognised by its name (STRIP/DROP/HOP/DENY/...); an unnamed literal counts only when iterated
-            if (name == "" and n not in iterated) or re.search(r"(?i)strip|drop|hop|deny|forbid|block|remov|reject", name):
+                for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                    env.setdefault(ast.unparse(t), n.value)
+
+        def strings(v, seen=()):  # lowercase string constants of a collection expression
+            key = ast.unparse(v)
+            if key in seen:
+                return set()
+            if isinstance(v, ast.Constant):
+                return {v.value.lower()} if isinstance(v.value, str) else set()
+            if isinstance(v, (ast.Tuple, ast.List, ast.Set)):
+                return set().union(*[strings(e.value if isinstance(e, ast.Starred) else e, seen) for e in v.elts]) if v.elts else set()
+            if isinstance(v, ast.BinOp):
+                return strings(v.left, seen) | strings(v.right, seen)
+            if isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr == "split":
+                sep = v.args[0].value if v.args and isinstance(v.args[0], ast.Constant) else None
+                return {x.strip().lower() for r in strings(v.func.value, seen + (key,)) for x in r.split(sep)}
+            if isinstance(v, ast.Call) and v.args:
+                return strings(v.args[0], seen)
+            return strings(env[key], seen + (key,)) if key in env else set()
+
+        ident = lambda names: any(re.match(r"x-(user-.*|channel-id)$", x) for x in names)
+        is_req = lambda v: isinstance(v, ast.Attribute) and v.attr == "headers" and isinstance(v.value, ast.Name) and v.value.id == "request"
+
+        def read_keys(root):  # key expression of every request.headers[...] / .get(...) under root
+            for r in ast.walk(root):
+                if isinstance(r, ast.Subscript) and is_req(r.value):
+                    yield r, r.slice
+                elif isinstance(r, ast.Call) and r.args and isinstance(r.func, ast.Attribute) and r.func.attr == "get" and is_req(r.func.value):
+                    yield r, r.args[0]
+
+        def guard(test, var):  # names a guard keeps with `var in COLL` (a `not in` drops them)
+            return {x for t in ast.walk(test) if isinstance(t, ast.Compare) and isinstance(t.left, ast.Name) and t.left.id == var
+                    for o, cmp in zip(t.ops, t.comparators) if isinstance(o, ast.In) for x in strings(cmp)}
+
+        flagged = set()
+
+        def flag(r):
+            if r.lineno not in flagged:
+                flagged.add(r.lineno)
+                c.add("R7-identity", p, r.lineno, "the Gateway forwards a client-supplied identity header: it sets x-user-* and x-channel-id from the token")
+
+        for r, k in read_keys(tree):
+            if isinstance(k, ast.Constant) and isinstance(k.value, str) and ident({k.value.lower()}):
+                flag(r)
+        for n in ast.walk(tree):
+            if isinstance(n, ast.For):
+                scopes = [(n.target, n.iter, [], n)]
+            elif isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                scopes = [(g.target, g.iter, g.ifs, n) for g in n.generators]
+            else:
                 continue
-            for k in n.elts:
-                if re.match(r"x-(user-.*|channel-id)$", k.value, re.I):
-                    c.add("R7-identity", p, k.lineno, f"{k.value!r} in a header list: the Gateway sets identity headers, the client never does")
+            for tgt, it, ifs, body in scopes:
+                if not isinstance(tgt, ast.Name):
+                    continue
+                guarded = [(i, body) for i in ifs] + [(i.test, i) for i in ast.walk(body) if isinstance(i, ast.If)]
+                for r, k in read_keys(body):
+                    if isinstance(k, ast.Name) and k.id == tgt.id and (
+                            ident(strings(it)) or any(ident(guard(t, tgt.id)) and any(r is q for q, _ in read_keys(sc)) for t, sc in guarded)):
+                        flag(r)
 
 
 def r9_dockerfiles(c: Ctx):

@@ -732,19 +732,45 @@ def test_r7_gateway_forwards_a_whitelist(tmp_path):
 def test_r7_whitelist_has_no_identity_header(tmp_path):
     bad_and_good(
         tmp_path, "R7-identity",
-        {"services/gateway/app/proxy.py": '_V2_HEADERS = ("authorization", "x-user-id")\n'},
-        {"services/gateway/app/proxy.py": '_V2_HEADERS = ("authorization", "range")\nh["x-user-id"] = 1\n'},
+        {"services/gateway/app/proxy.py": '_V2_HEADERS = ("authorization", "x-user-id")\nfor n in _V2_HEADERS: h[n] = request.headers[n]\n'},
+        {"services/gateway/app/proxy.py": '_V2_HEADERS = ("authorization", "range")\nfor n in _V2_HEADERS: h[n] = request.headers[n]\nh["x-user-id"] = 1\n'},
     )
-    assert check(tmp_path / "ch", "R7-identity", {"services/gateway/app/proxy.py": '_V2_HEADERS = ("X-Channel-Id",)\n'})
+    assert check(tmp_path / "ch", "R7-identity", {"services/gateway/app/proxy.py": '_V2_HEADERS = ("X-Channel-Id",)\nh = {n: request.headers.get(n) for n in _V2_HEADERS}\n'})
 
 
 def test_r7_deny_list_may_name_identity_headers(tmp_path):
     bad_and_good(
         tmp_path, "R7-identity",
-        {"services/gateway/app/proxy.py": '_FORWARDED = ("authorization", "x-user-id")\n'},
+        {"services/gateway/app/proxy.py": '_FORWARDED = ("authorization", "x-user-id")\nh = {n: request.headers[n] for n in _FORWARDED}\n'},
         {"services/gateway/app/proxy.py": '_STRIP = ("x-user-id", "x-channel-id")\n_HOP_BY_HOP = frozenset({"connection", "x-user-id"})\n'
                                           'h.update([("x-user-id", "1")])\n'},
     )
+
+
+@pytest.mark.parametrize("src", [
+    '_STRIP = ("x-user-id", "x-channel-id")\nfor n in _STRIP:\n    h.pop(n, None)\n',
+    '_C = (("x-user-id", "sub"), ("x-channel-id", "channel_id"))\nh = {k: str(i[c]) for k, c in _C if i.get(c)}\n',
+    'h = {k: v for k, v in hs.items() if k.lower() not in ("x-user-id", "x-channel-id")}\n',
+    'for n in ("x-user-id", "x-channel-id"):\n    h.pop(n, None)\n',
+    '_SENSITIVE = {"authorization", "x-user-id"}\nr = {k: "***" if k.lower() in _SENSITIVE else v for k, v in hs.items()}\n',
+    '_CL = {"x-user-id": "sub"}\nh = {k: str(i[c]) for k, c in _CL.items()}\nh2 = {n: request.headers[n] for n in request.headers if n not in _CL}\n',
+])
+def test_r7_gateway_identity_set_or_dropped_is_clean(tmp_path, src):
+    assert not check(tmp_path, "R7-identity", {"services/gateway/app/ident.py": src})
+
+
+@pytest.mark.parametrize("src", [
+    '_V2 = ("range",)\nh = {n: request.headers[n] for n in _V2 + ("x-user-id",)}\n',
+    '_V2 = ("range",)\nh = {n: request.headers[n] for n in (*_V2, "x-user-id")}\n',
+    'h = {n: request.headers[n] for n in request.headers if n in ("authorization", "x-user-id")}\n',
+    'class C: pass\ncfg = C()\ncfg.forward = ("range", "x-user-id")\nh = {n: request.headers[n] for n in cfg.forward}\n',
+    '_PASS = ("range", "x-user-id")\nh = {n: request.headers[n] for n in _PASS}\n',
+    '_EXTRA = "x-user-id,x-channel-id".split(",")\nh = {n: request.headers[n] for n in (*_EXTRA, "range")}\n',
+    'if "x-user-id" in request.headers:\n    h["x-user-id"] = request.headers["x-user-id"]\n',
+    'for n in request.headers:\n    if n in ("x-user-id",):\n        h[n] = request.headers.get(n)\n',
+])
+def test_r7_gateway_relayed_identity_is_flagged(tmp_path, src):
+    assert check(tmp_path, "R7-identity", {"services/gateway/app/proxy.py": src})
 
 
 def test_r9_dockerfiles(tmp_path):
