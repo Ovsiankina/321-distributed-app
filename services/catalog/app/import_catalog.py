@@ -89,7 +89,7 @@ def _listed(item: dict, key: str, default: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def stream_modes_for(_video_id: str) -> list[str]:
-    return ["mp4"]
+    return ["hls"]
 
 
 def subtitle_formats_for(langs: tuple[str, ...]) -> list[str]:

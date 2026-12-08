@@ -3,7 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Quality = Literal["360p", "720p"]
-StreamMode = Literal["mp4", "hls"]
+StreamMode = Literal["hls"]
 SubtitleFormat = Literal["srt", "vtt"]
 
 

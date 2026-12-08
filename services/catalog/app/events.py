@@ -45,10 +45,15 @@ def ingest_uploaded(db: Session, message: dict, publish: Publisher) -> str:
     if origin == "dataset":
         video = db.get(Video, video_id)
         thumb = _decode_thumbnail(data.get("thumbnail_jpeg_base64"))
-        if video is not None and video.source != "upload" and thumb is not None:
-            video.thumbnail_jpeg = thumb
-        elif video is None:
+        if video is None:
             logger.info("video.uploaded dataset ignoré, vidéo inconnue: %s", video_id)
+        else:
+            if video.source != "upload" and thumb is not None:
+                video.thumbnail_jpeg = thumb
+            qualities = data.get("qualities")
+            if _valid_qualities(qualities):
+                video.qualities = json.dumps(qualities)
+                video.stream_modes = '["hls"]'
         db.add(ProcessedEvent(event_id=event_id))
         db.commit()
         return "dataset"
@@ -74,7 +79,7 @@ def ingest_uploaded(db: Session, message: dict, publish: Publisher) -> str:
             featured=False,
             qualities=qualities,
             subtitle_langs="[]",
-            stream_modes='["mp4"]',
+            stream_modes='["hls"]',
             subtitle_formats="[]",
             source="upload",
             thumbnail_jpeg=thumb,
@@ -125,6 +130,10 @@ def startup_messages(videos: list[Video], removed: list[dict]) -> list[tuple[str
         for item in removed
     )
     return messages
+
+
+def _valid_qualities(value) -> bool:
+    return isinstance(value, list) and bool(value) and set(value) <= {"360p", "720p"}
 
 
 def _decode_thumbnail(raw) -> bytes | None:

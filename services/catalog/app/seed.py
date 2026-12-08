@@ -75,8 +75,10 @@ def sync_catalog_db(
         if row is None:
             db.add(Video(id=entry.id, **fields))
         else:
+            # qualities : posées par le message dataset de Média, jamais réécrites ici
             for key, value in fields.items():
-                setattr(row, key, value)
+                if key != "qualities":
+                    setattr(row, key, value)
 
     db.flush()
     _replace_tags(
