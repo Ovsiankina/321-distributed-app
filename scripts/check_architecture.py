@@ -372,13 +372,18 @@ def gateway_routes(c: Ctx):
     return routes_in(c, c.files("services/gateway/app/routers/*.py"))
 
 
-def checks_jwt(fn) -> bool:
+def checks_jwt(fn, helpers=None) -> bool:
+    # helpers: gateway functions taking `needs_jwt`; a needs_jwt=True call counts only if the helper really calls require_jwt.
     for n in ast.walk(fn):
         if isinstance(n, ast.Call):
             f = n.func
             if (isinstance(f, ast.Name) and f.id == "require_jwt") or (isinstance(f, ast.Attribute) and f.attr == "require_jwt"):
                 return True
             if any(k.arg == "needs_jwt" and isinstance(k.value, ast.Constant) and k.value.value is True for k in n.keywords):
+                if isinstance(f, ast.Name) and f.id in (helpers or {}):
+                    if checks_jwt(helpers[f.id]):
+                        return True
+                    continue
                 return True
     return False
 
@@ -397,7 +402,7 @@ def contract_openapi(c: Ctx):
         elif cur and (m := re.match(r"^    (get|post|put|patch|delete):\s*$", line)):
             docs.append((cur[0], m.group(1), i))
             op = (cur[0], m.group(1))
-        elif op and re.match(r"^      security:", line):
+        elif op and re.match(r"^      security:(?!\s*\[\s*\]\s*(#.*)?$)", line):  # `security: []` means public
             secured.add(op)
     routes = gateway_routes(c)
     gw = {(r[0], r[1]) for r in routes if r[0].startswith("/api/v2")}
@@ -418,10 +423,15 @@ def contract_openapi(c: Ctx):
         if (path, m) not in spec_set:
             c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is not in gateway.openapi.yaml")
 
+    helpers = {}
+    for p in c.files("services/gateway/app/routers/*.py"):
+        for f in ast.walk(c.py_ast(p) or ast.Module([], [])):
+            if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(a.arg == "needs_jwt" for a in f.args.kwonlyargs + f.args.args):
+                helpers[f.name] = f
     for path, m in sorted(secured):  # a security requirement in the spec must be enforced by the handler
         r = next((x for x in routes if (x[0], x[1]) == (path, m)), None) or next(
             (x for x in routes if x[0].endswith("/{}") and x[0] != "/api/v2/{}" and x[1] == m and path.startswith(x[0][:-2])), None)
-        if r and not checks_jwt(r[4]):
+        if r and not checks_jwt(r[4], helpers):
             c.add("CONTRACT-openapi", r[2], r[3], f"{m.upper()} {path} requires security in the spec but the handler never checks the JWT")
 
 
@@ -578,6 +588,11 @@ def r7_identity(c: Ctx):
         for i, line in c.lines(p):
             if re.search(r"dict\(\s*request\.headers|\*\*\s*request\.headers|request\.headers\.(items|raw|keys|multi_items|copy)\b", line):
                 c.add("R7-identity", p, i, "gateway forwards client headers wholesale")
+        for n in ast.walk(c.py_ast(p) or ast.Module([], [])):  # the whitelist must not relay a client-supplied identity
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_V2_HEADERS" for t in n.targets):
+                for k in ast.walk(n.value):
+                    if isinstance(k, ast.Constant) and isinstance(k.value, str) and re.match(r"x-(user-.*|channel-id)$", k.value, re.I):
+                        c.add("R7-identity", p, k.lineno, f"{k.value!r} in _V2_HEADERS: the Gateway sets identity headers, the client never does")
 
 
 def r9_dockerfiles(c: Ctx):

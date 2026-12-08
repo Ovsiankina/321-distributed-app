@@ -221,6 +221,24 @@ def test_contract_route_not_in_spec(tmp_path):
     assert check(tmp_path, "CONTRACT-openapi", {"docs/api/gateway.openapi.yaml": SPEC, "services/gateway/app/routers/v2.py": extra})
 
 
+def test_contract_empty_security_is_public(tmp_path):
+    spec = "paths:\n  /api/v2/auth/login:\n    post:\n      security: []\n"
+    py = 'router = APIRouter(prefix="/api/v2")\n\n@router.post("/auth/login")\nasync def a(): ...\n'
+    files = {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": py}
+    assert check(tmp_path, "CONTRACT-openapi", files) == []
+    assert check(tmp_path / "bad", "CONTRACT-openapi", {**files, "docs/api/gateway.openapi.yaml": spec.replace("[]", "\n        - bearer: []")})
+
+
+def test_contract_helper_must_call_require_jwt(tmp_path):
+    spec = "paths:\n  /api/v2/auth/me:\n    get:\n      security:\n        - bearer: []\n"
+    py = ('router = APIRouter(prefix="/api/v2")\n\nasync def _fwd(*, needs_jwt):\n    {body}\n\n'
+          '@router.get("/auth/me")\nasync def a():\n    return await _fwd(needs_jwt=True)\n')
+    files = {"docs/api/gateway.openapi.yaml": spec}
+    bad_and_good(tmp_path, "CONTRACT-openapi",
+                 {**files, "services/gateway/app/routers/v2.py": py.format(body="identity = None")},
+                 {**files, "services/gateway/app/routers/v2.py": py.format(body="identity = require_jwt(r) if needs_jwt else None")})
+
+
 def test_contract_catch_all_proxy_covers_spec(tmp_path):
     spec = "paths:\n  /api/v2/catalog/videos:\n    get:\n      x: 1\n"
     py = 'router = APIRouter(prefix="/api/v2")\n\n@router.api_route("/catalog/{path:path}", methods=["GET", "HEAD"])\nasync def c(): ...\n'
@@ -575,6 +593,15 @@ def test_r7_gateway_forwards_a_whitelist(tmp_path):
         {"services/gateway/app/proxy.py": "headers = dict(request.headers)\n"},
         {"services/gateway/app/proxy.py": "headers = {n: request.headers[n] for n in KEEP if n in request.headers}\n"},
     )
+
+
+def test_r7_whitelist_has_no_identity_header(tmp_path):
+    bad_and_good(
+        tmp_path, "R7-identity",
+        {"services/gateway/app/proxy.py": '_V2_HEADERS = ("authorization", "x-user-id")\n'},
+        {"services/gateway/app/proxy.py": '_V2_HEADERS = ("authorization", "range")\nh["x-user-id"] = 1\n'},
+    )
+    assert check(tmp_path / "ch", "R7-identity", {"services/gateway/app/proxy.py": '_V2_HEADERS = ("X-Channel-Id",)\n'})
 
 
 def test_r9_dockerfiles(tmp_path):

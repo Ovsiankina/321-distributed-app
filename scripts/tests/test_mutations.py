@@ -65,7 +65,9 @@ MUTATIONS = {
  "R6: service declares v2 through a constant prefix": add("services/catalog/app/routers/catalog.py",
    "\n\nV2_PREFIX = \"/api/v2/catalog\"\nv2 = APIRouter(prefix=V2_PREFIX)\n\n\n@v2.get(\"/extra\")\ndef extra():\n    return {}\n"),
  "R7: Gateway forwards every client header": sub("services/gateway/app/proxy.py", "    headers = {\n        name: request.headers[name] for name in _V2_HEADERS if name in request.headers\n    }", "    headers = dict(request.headers)"),
+ "R7: Gateway whitelists x-user-id": sub("services/gateway/app/proxy.py", '    "authorization",\n', '    "authorization",\n    "x-user-id",\n    "x-channel-id",\n'),
  "R7: Gateway drops the JWT check on favorites": sub("services/gateway/app/routers/v2.py", 'return await _forward_auth("favorites", request, needs_jwt=True)', 'return await _forward_auth("favorites", request, needs_jwt=False)'),
+ "R7: Gateway helper ignores needs_jwt": sub("services/gateway/app/routers/v2.py", "identity = require_jwt(request) if needs_jwt else None", "identity = None"),
  "R8: both services import a shared root package": lambda root: (add("common321/__init__.py", "X = 1\n")(root), add("services/auth/app/shared.py", "import common321\n")(root), add("services/catalog/app/shared.py", "import common321\n")(root)),
  "R8: two services import a shared lib kept under libs/": lambda root: (add("libs/stream321_common/stream321_common/__init__.py", "def envelope(kind, data):\n    return {'type': kind, 'data': data}\n")(root), add("services/auth/requirements.txt", "-e ../../libs/stream321_common\n")(root), add("services/catalog/requirements.txt", "-e ../../libs/stream321_common\n")(root), add("services/auth/app/shared.py", "from stream321_common import envelope  # noqa\n")(root), add("services/catalog/app/shared.py", "from stream321_common import envelope  # noqa\n")(root)),
  "BUS: media publishes an undeclared event type": sub("services/upload/app/routers/upload.py", 'await messaging.publish_event("video.uploaded", payload)', 'await messaging.publish_event("video.deleted", payload)'),
@@ -88,11 +90,12 @@ MUTATIONS = {
 EXPECT = {
     "R1 ingress": "R1-ingress", "R1 client": "R1-client", "R2": "R2-no-http", "R4": "R4-one-owner",
     "R5": "R5-no-video-on-bus",
-    "R6": "R6-v2-in-gateway", "R7: Gateway forwards": "R7-identity", "R7: Gateway drops": "CONTRACT-openapi",
+    "R6": "R6-v2-in-gateway", "R7: Gateway forwards": "R7-identity", "R7: Gateway whitelists": "R7-identity", "R7: Gateway drops": "CONTRACT-openapi",
     "R8": "R8-no-shared-code", "BUS": "BUS-contract", "PO: in-memory": "PO-no-dropped-tech",
     "PO: Gateway response cache": "PO-no-dropped-tech", "PO: Redis cache": "PO-no-dropped-tech",
     "PO: Grafana": "PO-no-dropped-tech", "PO: stream321.logs": "PO-no-dropped-tech",
     "New microservice": "NO-NEW-SERVICE", "CONTROL": "R1-client",
+    "R7: Gateway helper": "CONTRACT-openapi",
 }
 
 
