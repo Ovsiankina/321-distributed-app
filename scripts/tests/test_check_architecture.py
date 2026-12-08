@@ -1194,3 +1194,35 @@ def test_r1_client_test_setup_dir_may_name_localhost(tmp_path):
         {"frontend/src/lib/a.ts": "export const u = 'http://localhost:5173'"},
         {"frontend/src/test/setup.ts": "export const u = 'http://localhost:5173'"},
     )
+
+
+@pytest.mark.parametrize("src", [
+    "export const Row = ({ v }) =>\n  <VideoCard key={v.id} video={v} /> // remplace la v1 /api/catalog/videos\n",
+    "export const M = ({ v }) => {\n  if (!v) return <p>Introuvable</p> // la v1 /api/catalog/videos est retiree\n  return null\n}\n",
+    "export const T = () => (\n  <header>\n    <h1>Titre</h1> {/* la v1 /api/catalog/videos est retiree */}\n  </header>\n)\n",
+])
+def test_r1_client_comment_after_jsx_tag_is_not_flagged(tmp_path, src):
+    bad_and_good(
+        tmp_path, "R1-client",
+        {"frontend/src/a.ts": "const trim = (s: string) => s.replace(/\\/*$/, '')\nexport const v1 = () => fetch(trim('/api/catalog/videos'))\n"},
+        {"frontend/src/a.tsx": src},
+    )
+
+
+def test_r1_client_multiline_new_url_sink(tmp_path):
+    bad_and_good(
+        tmp_path, "R1-client",
+        {"frontend/src/a.ts": "export const v = () =>\n  fetch(\n    new URL('/api/v2/x', 'https://stream.example.org'),\n  )\n"},
+        {"frontend/src/a.ts": "fetch('/api/v2/x')\nexport const u = () => new URL('/api/v2/x', 'https://stream.example.org').pathname\n"},
+    )
+
+
+def test_no_new_service_json_replicationcontroller_helmchart(tmp_path):
+    ok = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: catalog\nspec:\n  template:\n    spec:\n      containers:\n        - name: catalog\n"
+    for n, bad in enumerate((
+        {"k8s/a.json": '{"kind": "List", "items": [{"kind": "Deployment", "metadata": {"name": "recommender"}}]}'},
+        {"k8s/a.yaml": "kind: ReplicationController\nmetadata:\n  name: recommender\n"},
+        {"k8s/a.yaml": "kind: HelmChart\nmetadata:\n  name: recommender\n"},
+    )):
+        assert check(tmp_path / str(n), "NO-NEW-SERVICE", bad)
+    assert check(tmp_path / "good", "NO-NEW-SERVICE", {"k8s/catalog.yaml": ok, "k8s/c.json": '{"kind": "ConfigMap", "metadata": {"name": "x"}}'}) == []

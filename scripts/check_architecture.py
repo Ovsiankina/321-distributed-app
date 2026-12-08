@@ -111,7 +111,7 @@ def _strip_comments(text: str, line_comments: bool) -> str:
                 i += 1
             elif ch == q or (ch == "\n" and q != "`"):
                 q = None
-        elif ch == "/" and line_comments and two not in ("/*", "//") and re.search(r"(^|[(,=:\[!&|?{};+\-*%<>~^])\s*$", text[max(0, text.rfind("\n", 0, i)) : i]) and (
+        elif ch == "/" and line_comments and two not in ("/*", "//") and text[i + 1 : i + 2] != ">" and text[i - 1 : i] != "<" and re.search(r"(^|[(,=:\[!&|?{};+\-*%<>~^])\s*$", text[max(0, text.rfind("\n", 0, i)) : i]) and (
             rx := re.match(r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/", text[i:])
         ):  # shortcut: regex literal after an operator; `a / b / c` after an operand is not matched
             out.append(rx.group())
@@ -133,6 +133,19 @@ def _strip_comments(text: str, line_comments: bool) -> str:
             out.append(ch)
         i += 1
     return "".join(out)
+
+
+def _in_sink_call(prefix: str) -> bool:
+    """True when the text ends inside the open parentheses of a sink call (`fetch(` split over several lines)."""
+    depth = 0
+    for i in range(len(prefix) - 1, -1, -1):
+        if prefix[i] == ")":
+            depth += 1
+        elif prefix[i] == "(":
+            if depth == 0 and re.search(_R1_SINK + "$", prefix[: i + 1]):
+                return True
+            depth = max(0, depth - 1)
+    return False
 
 
 def r1_client(c: Ctx):
@@ -171,7 +184,7 @@ def r1_client(c: Ctx):
             nu = not is_test and re.search(_R1_NEWURL, line)  # parse-only `new URL(x, base)` is fine: only a sink makes it a call
             if nu:
                 m = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)(?:\s*:[^=]+)?\s*=\s*new\s+URL\(", line)
-                if not m and re.search(_R1_SINK, line):
+                if not m and (re.search(_R1_SINK, line) or _in_sink_call("\n".join(code[max(0, i - 6) : i - 1]) + "\n" + line[: nu.start()])):
                     c.add("R1-client", p, i, "SPA names an absolute URL or a service port, only /api/v2 is allowed")
             if not m:
                 continue
@@ -225,9 +238,30 @@ def expand_lists(doc: str, base: int):
         yield doc, base
 
 
+def _yaml_of(o, ind=0):
+    """A parsed JSON value as block YAML, so a JSON manifest goes through the same regexes as a YAML one."""
+    pad = " " * ind
+    scalar = lambda v: v if isinstance(v, str) and re.fullmatch(r"[\w./:-]+", v) else json.dumps(v)
+    leaf = lambda v: not isinstance(v, (dict, list)) or not v
+    if isinstance(o, dict) and o:
+        return "".join(f"{pad}{k}: {scalar(v)}\n" if leaf(v) else f"{pad}{k}:\n{_yaml_of(v, ind + 2)}" for k, v in o.items())
+    if isinstance(o, list) and o:
+        return "".join(f"{pad}- {scalar(v)}\n" if leaf(v) else f"{pad}- {_yaml_of(v, ind + 2).lstrip()}" for v in o)
+    return pad + json.dumps(o) + "\n"
+
+
 def k8s_docs(c: Ctx, roots=("k8s", "deploy")):
-    for p in c.files(*(f"{r}/**/*.{e}" for r in roots for e in ("yaml", "yml"))):
+    for p in c.files(*(f"{r}/**/*.{e}" for r in roots for e in ("yaml", "yml", "json"))):
         text = p.read_text()
+        try:  # a JSON manifest (any extension): each object is a document
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            for obj in parsed if isinstance(parsed, list) else [parsed]:
+                if isinstance(obj, dict):
+                    yield from ((p, d, b) for d, b in expand_lists(_yaml_of(obj), 1))
+            continue
         pos = 0
         for doc in re.split(r"^---\s*$", text, flags=re.M):
             at = text.find(doc, pos)
@@ -1136,9 +1170,9 @@ def no_new_service(c: Ctx):
         name = doc_name(doc)
         if p.name.startswith("kustomization"):  # its patches are judged below, each against its own target
             continue
-        if kind and re.fullmatch(r"HelmRelease|HelmChartInflationGenerator", kind.group(1)):
+        if kind and re.fullmatch(r"HelmRelease|HelmChart|HelmChartInflationGenerator", kind.group(1)):
             c.add("NO-NEW-SERVICE", p, base, f"{kind.group(1)} {name} installs workloads that cannot be verified")
-        elif kind and kind.group(1) in ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod") and name not in WORKLOADS:
+        elif kind and kind.group(1) in ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "ReplicationController", "Job", "CronJob", "Pod") and name not in WORKLOADS:
             c.add("NO-NEW-SERVICE", p, base, f"{kind.group(1)} {name} is not an allowed workload")
         elif kind and name in WORKLOADS:
             for n, nm in list_names(doc):
