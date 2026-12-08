@@ -57,7 +57,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             authDb = container "Base Auth" "Tables users, favorites et video_refs (copie alimentée par les événements)." "MariaDB 11" "Database"
             catalog = container "Service Catalog" "Métadonnées, recherche et miniatures (stockées en base) ; valide les vidéos annoncées par le bus." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Service,Evenements"
             catalogDb = container "Base Catalog" "Tables videos (dont miniatures) et tags." "MariaDB 11" "Database"
-            media = container "Service Média" "Reçoit les vidéos (202), crée la miniature, réencode en HLS 360p et 720p, puis publie video.uploaded ; sert playlists et segments HLS." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Service,Evenements"
+            media = container "Service Média" "Reçoit les vidéos (202), les réencode en HLS 360p et 720p, publie video.uploaded ; sert le flux HLS." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Service,Evenements"
             broker = container "Bus de messages" "MOM : exchange stream321.events, une file durable par abonné." "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Nouveau,Evenements"
             videoStore = container "Stockage vidéo" "Dossiers HLS (playlists et segments), privés au Service Média (partagés seulement entre ses réplicas)." "Volume privé (PVC)" "Storage"
         }
