@@ -47,6 +47,8 @@ MUTATIONS = {
    "import http.client, os\n\ndef title(video_id):\n    c = http.client.HTTPConnection(os.environ['PEER_HOST'], 8002)\n    c.request('GET', '/api/catalog/videos/' + video_id)\n    return c.getresponse().read()\n"),
  "R2: auth calls catalog with `import urllib` + urlopen": add("services/auth/app/peer.py",
    "import os, urllib\n\ndef exists(video_id):\n    return urllib.request.urlopen(os.environ['PEER'] + video_id).status == 200\n"),
+ "R2: media talks to catalog over raw TCP (asyncio.open_connection)": add("services/upload/app/peer.py",
+   "import asyncio\n\n\nasync def title(video_id):\n    r, w = await asyncio.open_connection('catalog', 8002)\n    w.write(f'GET /api/catalog/videos/{video_id} HTTP/1.0\\r\\n\\r\\n'.encode())\n    return await r.read()\n"),
  "R4 k8s: catalog reads Base Auth through a new env name": sub("k8s/apps/catalog.yaml", "            - name: AMQP_USER",
    "            - name: REPORTING_DATABASE_URL\n              value: mariadb+pymysql://auth:secret@auth-db:3306/auth\n            - name: AMQP_USER"),
  "R4 k8s: second workload in media.yaml mounts media-videos": add("k8s/apps/media.yaml",

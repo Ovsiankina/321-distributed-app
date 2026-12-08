@@ -112,6 +112,15 @@ def test_r2_url_naming_another_service(tmp_path):
     assert check(tmp_path / "port", "R2-no-http", {"services/auth/docker-compose.yml": "E: http://host.docker.internal:8002/x\n"})
 
 
+def test_r2_raw_tcp_and_socket_gethostname(tmp_path):
+    bad_and_good(
+        tmp_path, "R2-no-http",
+        {"services/upload/app/p.py": "import asyncio\n\n\nasync def t():\n    return await asyncio.open_connection('catalog', 8002)\n"},
+        {"services/auth/app/pod.py": "import socket\n\nPOD = socket.gethostname()\n",
+         "services/auth/app/bus.py": "import aio_pika\n\n\nasync def b():\n    return await aio_pika.connect_robust('amqp://x')\n"},
+    )
+
+
 PVC = "      volumes:\n        - persistentVolumeClaim:\n            claimName: {c}\n"
 
 
@@ -328,7 +337,7 @@ def test_r1_client_nginx_proxy_pass(tmp_path):
 
 @pytest.mark.parametrize("code", [
     "import http.client\n", "from http import client\n", "import urllib\n", "import urllib.request\n",
-    "import socket\n", "import httpx\n", "import requests\n", "import aiohttp\n",
+    "import socket\nsocket.socket()\n", "import httpx\n", "import requests\n", "import aiohttp\n",
 ])
 def test_r2_forbidden_imports(tmp_path, code):
     bad_and_good(
