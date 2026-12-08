@@ -937,3 +937,11 @@ def test_r1_client_slash_string_ops_are_not_an_origin(tmp_path):
         {"frontend/src/a.ts": "export const u = (h: string) => fetch(location.protocol + '//' + h)"},
         {"frontend/src/a.ts": "export const clean = (p: string) => p.replace('//', '/').split('//')"},
     )
+
+
+def test_r1_client_test_setup_dir_may_name_localhost(tmp_path):
+    bad_and_good(
+        tmp_path, "R1-client",
+        {"frontend/src/lib/a.ts": "export const u = 'http://localhost:5173'"},
+        {"frontend/src/test/setup.ts": "export const u = 'http://localhost:5173'"},
+    )

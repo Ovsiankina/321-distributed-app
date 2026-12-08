@@ -114,7 +114,7 @@ def r1_client(c: Ctx):
                 not m.group(1).startswith(("www.w3.org/", "${location.")) and (
                     re.search(_R1_SINK + r"\s*['\"`]$", line[: m.start()])
                     or m.group(1).startswith("${")
-                    or re.match(r"(localhost|127\.0\.0\.1)" if not re.search(r"\.(test|spec)\.", p.name) else r"(auth|catalog|gateway|media|upload|rabbitmq)\b", m.group(1))
+                    or re.match(r"(localhost|127\.0\.0\.1)" if not re.search(r"\.(test|spec)\.|/(test|tests|__tests__)/", p.as_posix()) else r"(auth|catalog|gateway|media|upload|rabbitmq)\b", m.group(1))
                     or re.match(r"(auth|catalog|gateway|media|upload|rabbitmq)\b", m.group(1))
                 )
                 for m in re.finditer(r"(?:https?|wss?)://([^\s'\"`)]+)", line)
