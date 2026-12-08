@@ -19,7 +19,6 @@ ALIAS = {"media": "upload"}  # k8s calls the upload service "media"
 SERVICES = ["auth", "catalog", "gateway", "media", "upload"]
 HTTP_TOP = {"httpx", "requests", "aiohttp", "urllib", "urllib3"}  # `http.client` is matched separately
 SERVICE_DIRS = {"auth", "catalog", "gateway", "rabbitmq", "upload"}
-# workload name -> its allowed container names (`containers` and `initContainers`)
 WORKLOADS = {
     "auth": {"auth"}, "catalog": {"catalog"}, "gateway": {"gateway"}, "media": {"media"}, "spa": {"spa"},
     "traefik": {"traefik"}, "auth-db": {"mariadb"}, "catalog-db": {"mariadb"}, "rabbitmq": {"rabbitmq"},
@@ -74,7 +73,7 @@ def imported_modules(tree):
                 yield n.lineno, a.name
         elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
             yield n.lineno, n.module
-            for a in n.names:  # `from urllib import request`
+            for a in n.names:
                 yield n.lineno, f"{n.module}.{a.name}"
 
 
@@ -177,7 +176,6 @@ def r1_client(c: Ctx):
         # an absolute origin kept in a const (or a name derived from it) is flagged when it reaches a sink anywhere in the file
         lines = list(enumerate(code, 1))
         for i, line in lines:
-            # `const NAME = '//origin'` or an object property `{ name: 'https://origin' }`
             m = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)(?:\s*:[^=]+)?\s*=\s*['\"`](?:(?:https?|wss?):)?//", line) or re.search(
                 r"(\w+)\s*:\s*['\"`](?:(?:https?|wss?):)?//", line
             )
@@ -189,7 +187,7 @@ def r1_client(c: Ctx):
             if not m:
                 continue
             names = {m.group(1)}
-            for _ in lines:  # propagate through `const url = NAME + ...`
+            for _ in lines:
                 for _, l in lines:
                     d = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+(\w+)(?:\s*:[^=]+)?\s*=(.*)", l)
                     if d and any(re.search(rf"\b{n}\b", d.group(2)) for n in names):
@@ -218,7 +216,7 @@ def list_items(doc: str):
     m = re.search(r"^items:[ \t]*\n", doc, re.M)
     items, col, n0 = [], None, doc[: m.end()].count("\n") if m else 0
     for i, l in enumerate(doc[m.end() :].splitlines(True) if m else ()):
-        if re.match(r"[A-Za-z]", l):  # the next top-level key
+        if re.match(r"[A-Za-z]", l):
             break
         mm = re.match(r"(\s*)- ", l)
         if mm and col in (None, len(mm.group(1))):
@@ -290,7 +288,7 @@ def k8s_units(c: Ctx):
         parts, offs, col, block = [""], [0], None, False
         for i, l in enumerate(doc.splitlines(True)):
             m = re.match(r"(\s*)- ", l)
-            if re.match(r"\w", l):  # a top-level key
+            if re.match(r"\w", l):
                 block, col = bool(re.match(r"patches\w*:", l)), None
                 parts.append("")
                 offs.append(i)
@@ -341,7 +339,7 @@ def list_names(text: str, keys: str = "initContainers|containers"):
     text = "\n".join(nocomment(x) for x in text.splitlines())
     lines = text.splitlines()
 
-    def flow(s):  # names of the `{...}` items of a flow list `[...]`
+    def flow(s):
         depth, start = 0, 0
         for i, ch in enumerate(s):
             if ch in "[{":
@@ -417,9 +415,9 @@ def patch_containers(body: str):
     for path, val in ops:
         m = re.search(r"/(?:init)?[cC]ontainers(/[-\d]+)?$", path)
         v = textwrap.dedent(val).strip()
-        if m and m.group(1):  # one container
+        if m and m.group(1):
             yield from (nm for _, nm in list_names("containers:\n- " + v.replace("\n", "\n  ")))
-        elif m:  # the whole list
+        elif m:
             yield from (nm for _, nm in list_names("containers: " + v if v.startswith("[") else "containers:\n" + v))
         elif "/spec/template/spec/containers".startswith(path):  # a bigger object holding the lists
             yield from (nm for _, nm in list_names(v))
@@ -489,11 +487,11 @@ def r2_no_http(c: Ctx):
             for ln, mod in imported_modules(tree):
                 if bad_http(mod):
                     c.add("R2-no-http", p, ln, f"{svc} imports HTTP client {mod}")
-            for n in ast.walk(tree):  # importlib.import_module("httpx"), __import__("requests")
+            for n in ast.walk(tree):
                 if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) in ("import_module", "__import__") and (
                         n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str) and bad_http(n.args[0].value)):
                     c.add("R2-no-http", p, n.lineno, f"{svc} loads HTTP client {n.args[0].value} dynamically")
-            smods, sctors, svars = set(), set(), set()  # `import socket as so`, `from socket import socket`, `s = socket()`
+            smods, sctors, svars = set(), set(), set()
             for n in ast.walk(tree):
                 if isinstance(n, ast.Import):
                     smods |= {a.asname or a.name for a in n.names if a.name == "socket"}
@@ -620,7 +618,7 @@ def r6_v2_in_gateway(c: Ctx):
 
 def r8_no_shared_code(c: Ctx):
     others = lambda s: {x for x in SERVICES if x != s}
-    for p in c.files("**/__init__.py"):  # a package kept outside the services is shared code
+    for p in c.files("**/__init__.py"):
         if p.relative_to(c.root).parts[0] not in ("services", "frontend", "scripts", "tests"):
             c.add("R8-no-shared-code", p, 1, "python package outside services/*: shared code between services")
     for p in c.files("services/*/requirements*.txt"):
@@ -633,12 +631,12 @@ def r8_no_shared_code(c: Ctx):
                 c.add("R8-no-shared-code", p, i, f"requirement installed from a URL: {line.strip()}")
     pypi = ("pypi.org", "files.pythonhosted.org")
     src = r"\s*(?:-f|--find-links|--extra-index-url|--index-url|-i)[\s=]+(\S+)"
-    for p in c.files("services/*/requirements*.txt"):  # a package source other than PyPI is shared code
+    for p in c.files("services/*/requirements*.txt"):
         for i, line in c.lines(p):
             m = re.match(src, nocomment(line))
             if m and urlparse(m.group(1)).hostname not in pypi:
                 c.add("R8-no-shared-code", p, i, f"package source other than PyPI: {line.strip()}")
-    for p in c.files("services/*/Dockerfile*"):  # a VCS URL or a private index in an image
+    for p in c.files("services/*/Dockerfile*"):
         for i, line in c.lines(p):
             code = nocomment(line)
             if "pip" in code and (re.search(r"\+https?://|\bgit\+", code) or any(urlparse(u).hostname not in pypi for u in re.findall(r"https?://[^\s\"']+", code))):
@@ -680,7 +678,7 @@ class Svc:
 
     def __init__(self, c: Ctx, svc: str, paths):
         app = c.root / "services" / svc / "app"
-        self.mods, self.routers, self.mounts, self.routes = {}, {}, [], []  # routers: (module, var) -> (call, file, line)
+        self.mods, self.routers, self.mounts, self.routes = {}, {}, [], []
         for p in paths:
             tree = c.py_ast(p)
             if tree:
@@ -692,7 +690,7 @@ class Svc:
                             assigns.setdefault(t.id, []).append(n.value)
                 self.mods[".".join(parts[:-1] if parts[-1] == "__init__" else parts)] = {
                     "path": p, "tree": tree, "pkg": parts[:-1], "assigns": assigns, "imports": {}}
-        for m in self.mods.values():  # imports: name -> (module, None) for a module, (module, original name) otherwise
+        for m in self.mods.values():
             for n in ast.walk(m["tree"]):
                 if isinstance(n, ast.ImportFrom):
                     tgt = [*(m["pkg"][:max(0, len(m["pkg"]) - n.level + 1)] if n.level else []), *filter(None, (n.module or "").split("."))]
@@ -784,7 +782,7 @@ class Svc:
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "format":  # "/api/{}".format("v2")
             s, args = self.ev(mn, n.func.value, d), iter([*n.args, *(k.value for k in n.keywords)])
             return None if s is None else re.sub(r"\{\w*\}", lambda _: self.ev(mn, next(args, ast.Constant(None)), d) or "{}", s)
-        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):  # config.NAME
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
             t, orig = self.mods[mn]["imports"].get(n.value.id, (None, 1))
             return self.ev(t, ast.Name(n.attr), d) if orig is None else None
 
@@ -798,7 +796,7 @@ class Svc:
     def target(self, mn, a):
         if isinstance(a, ast.Name):
             return self.rkey(mn, a.id)
-        if isinstance(a, ast.Attribute) and isinstance(a.value, ast.Name):  # mod.router
+        if isinstance(a, ast.Attribute) and isinstance(a.value, ast.Name):
             t, orig = self.mods[mn]["imports"].get(a.value.id, (None, 1))
             mods = [t] if orig is None else [k for k in self.mods if k.split(".")[-1] == a.value.id]  # not imported: match by file name
             return next((k for k in (self.rkey(m, a.attr) for m in mods if m in self.mods) if k), None)
@@ -846,7 +844,7 @@ def _truth(t, env=None):
     """Constant truth value of a test, None when unknown. env: parameter name -> truth value, bound by the caller."""
     if isinstance(t, ast.Constant):
         return bool(t.value)
-    if isinstance(t, (ast.Name, ast.Attribute)):  # `NEEDS_JWT`, or `config.NEEDS_JWT` (a module constant of the Gateway)
+    if isinstance(t, (ast.Name, ast.Attribute)):
         v = (env or {}).get(_name(t))
         return None if v is None else bool(v)
     if isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], (ast.In, ast.NotIn, ast.Eq, ast.NotEq)):  # `path not in PUBLIC`
@@ -1097,7 +1095,7 @@ def contract_openapi(c: Ctx):
         if (path, m) not in spec_set:
             c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is not in gateway.openapi.yaml")
 
-    helpers = {}  # gateway functions by name, and module-level aliases holding a Depends/Security (Annotated[...])
+    helpers = {}
     for p in c.files("services/gateway/app/**/*.py"):
         tree = c.py_ast(p) or ast.Module([], [])
         for f in ast.walk(tree):
@@ -1108,7 +1106,7 @@ def contract_openapi(c: Ctx):
                 helpers.setdefault(f.targets[0].id, f.value)
     gw_svc = services(c).get("gateway")
 
-    def rank(key, seen=()):  # position of the include_router that serves a router: routers are served in include order
+    def rank(key, seen=()):
         i = next((i for i, mt in enumerate(gw_svc.mounts) if key is not None and mt[2] == key), None)
         up = None if i is None or gw_svc.mounts[i][3] in (None, *seen) else rank(gw_svc.mounts[i][3], (*seen, key))
         return i if up is None else up
@@ -1134,7 +1132,7 @@ def contract_openapi(c: Ctx):
                     a in ("{}", "{**}") or a == b for a, b in zip(seg(q), seg(path))) and (len(seg(q)) == len(seg(path)) or seg(q)[-1] == "{**}"):
                 c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is shadowed by the earlier route {q} (line {ln2})")
 
-    for path, m in sorted(secured):  # a security requirement in the spec must be enforced by the handler
+    for path, m in sorted(secured):
         r = next((x for x in routes if (x[0], x[1]) == (path, m)), None) or next(
             (x for x in sorted(routes, key=lambda x: -len(x[0])) if x[0].startswith("/api/v2/") and x[0].endswith("/{**}") and x[0] != "/api/v2/{**}"
          and x[1] == m and path.startswith(x[0][:-4])), None)
@@ -1173,7 +1171,7 @@ def po_no_dropped_tech(c: Ctx):
             m = word.search(getattr(n, "id", None) or getattr(n, "attr", None) or getattr(n, "arg", None) or "")
             if m:
                 c.add("PO-no-dropped-tech", p, n.lineno, f"dropped tech {m.group(1).lower()} as a name")
-    for p in c.files("services/gateway/app/**/*.py", skip_tests=True):  # no Gateway cache (Redis was dropped)
+    for p in c.files("services/gateway/app/**/*.py", skip_tests=True):
         tree = c.py_ast(p)
         for n in ast.walk(tree) if tree else ():
             hit = None
@@ -1216,8 +1214,8 @@ def po_no_dropped_tech(c: Ctx):
         isctor = lambda v: isinstance(v, ast.Call) and ctor.search(getattr(v.func, "attr", "") or getattr(v.func, "id", ""))
         binds = [([t for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)], n.value)
                  for n in ast.walk(tree or ast.Module([], [])) if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None]
-        made = {t.id for ts, v in binds if isctor(v) for t in ts}  # `gate = asyncio.Semaphore(..)`: a name holding such an object
-        fetched = set()  # names that hold an upstream response or the handler's result: assigned from an await, or from such a name
+        made = {t.id for ts, v in binds if isctor(v) for t in ts}
+        fetched = set()
         while True:
             more = {t.id for ts, v in binds if any(isinstance(x, ast.Await) or isinstance(x, ast.Name) and x.id in fetched for x in ast.walk(v))
                     for t in ts} - fetched
@@ -1241,7 +1239,7 @@ def po_no_dropped_tech(c: Ctx):
                     (writes if isinstance(n.ctx, ast.Store) else reads).setdefault(ast.unparse(n.value), {}).setdefault(fn, n.lineno)
                 elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "pop"):
                     reads.setdefault(ast.unparse(n.func.value), {}).setdefault(fn, n.lineno)
-                elif isinstance(n, ast.Compare) and isinstance(n.ops[0], (ast.In, ast.NotIn)):  # `if key not in d`
+                elif isinstance(n, ast.Compare) and isinstance(n.ops[0], (ast.In, ast.NotIn)):
                     reads.setdefault(ast.unparse(n.comparators[0]), {}).setdefault(fn, n.lineno)
         for d, w in writes.items():
             # a module-level, self.x or app.state dict checked and filled by ONE function is a memo; elsewhere two functions are needed
@@ -1353,7 +1351,7 @@ def r5_no_video_on_bus(c: Ctx):
             n = stack.pop()
             if isinstance(n, ast.Name) and n.id in tainted:
                 return True
-            if isinstance(n, ast.Compare):  # a comparison is a bool
+            if isinstance(n, ast.Compare):
                 continue
             if isinstance(n, ast.IfExp):  # the test only classifies; the branches are the value
                 stack += [n.body, n.orelse]
@@ -1397,17 +1395,17 @@ def r5_no_video_on_bus(c: Ctx):
             continue
         filefns.clear()
         local.clear()
-        handles, tainted = set(), set()  # `with open(..) as fh`, `fh = open(..)`; names that hold file content (any scope)
+        handles, tainted = set(), set()
         for n in ast.walk(tree):
             for t, v in [(i.optional_vars, i.context_expr) for i in getattr(n, "items", [])] + (
                     [(t, n.value) for t in n.targets] if isinstance(n, ast.Assign) else []):
                 if isinstance(t, ast.Name) and re.search(r"\bopen\(", ast.unparse(v)):
                     handles.add(t.id)
             if isinstance(n, ast.arg) and n.annotation and "UploadFile" in ast.unparse(n.annotation):
-                handles.add(n.arg)  # the uploaded file: `await file.read()`
+                handles.add(n.arg)
         binds = [(n.targets if isinstance(n, ast.Assign) else [n.target], n.value) for n in ast.walk(tree)
                  if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None]
-        binds += [([n.target], n.value) for n in ast.walk(tree) if isinstance(n, ast.NamedExpr)]  # `if (clip := f.read_bytes())`
+        binds += [([n.target], n.value) for n in ast.walk(tree) if isinstance(n, ast.NamedExpr)]
         fns = [f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
         local |= {f.name for f in fns}
         while True:
@@ -1421,11 +1419,11 @@ def r5_no_video_on_bus(c: Ctx):
         file_of = lambda v: reads_file(v, tainted, handles)
         pubs = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and re.search(r"publish|Message", ast.unparse(n.func))]
         in_publish = {x for n in pubs for x in ast.walk(n)}
-        sent = {x.id for n in pubs for x in ast.walk(n) if isinstance(x, ast.Name)}  # names that reach a publish call
+        sent = {x.id for n in pubs for x in ast.walk(n) if isinstance(x, ast.Name)}
         flowing = set(in_publish)
         for n in ast.walk(tree):
             if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None and any(
-                    root(t) in sent for t in (n.targets if isinstance(n, ast.Assign) else [n.target])):  # `x = {..}`, `x |= {..}`
+                    root(t) in sent for t in (n.targets if isinstance(n, ast.Assign) else [n.target])):
                 flowing |= set(ast.walk(n.value))
                 if isinstance(n, ast.Assign):
                     flowing.add(n)
@@ -1437,7 +1435,7 @@ def r5_no_video_on_bus(c: Ctx):
                 pairs += [(k.arg, k.value, n.lineno) for k in n.keywords if k.arg]
                 if isinstance(n.func, ast.Attribute) and n.func.attr == "setdefault" and len(n.args) == 2 and isinstance(n.args[0], ast.Constant):
                     pairs.append((n.args[0].value, n.args[1], n.lineno))
-                if "Message" in ast.unparse(n.func):  # the AMQP body itself
+                if "Message" in ast.unparse(n.func):
                     pairs += [("body", a, n.lineno) for a in n.args[:1]]
             if isinstance(n, ast.Assign) and n in flowing and isinstance(n.targets[0], ast.Subscript):
                 k = n.targets[0].slice
@@ -1458,7 +1456,7 @@ def r7_identity(c: Ctx):
                 else n.arg if isinstance(n, ast.arg) else n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else ""
             if name.lower() == "authorization" or name in ("HTTPBearer", "HTTPAuthorizationCredentials", "OAuth2PasswordBearer", "HTTPBasic"):
                 c.add("R7-identity", p, getattr(n, "lineno", 1), f"{c.service_of(p)} reads the Authorization header, only the Gateway does")
-    for p in c.files("services/gateway/app/**/*.py", skip_tests=True):  # forward a whitelist, never every client header
+    for p in c.files("services/gateway/app/**/*.py", skip_tests=True):
         tree = c.py_ast(p) or ast.Module([], [])
         fns = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
         # a Request is a parameter named request/req, annotated Request, or (unannotated, not named like a response, an upstream
@@ -1480,7 +1478,7 @@ def r7_identity(c: Ctx):
                                      or not a.annotation and not re.search(r"resp|upstream|exc|err", a.arg, re.I) and any(  # unannotated: it reads .headers/.scope/.cookies
                                          isinstance(x, ast.Attribute) and x.attr in ("headers", "scope", "cookies") and isinstance(x.value, ast.Name)
                                          and x.value.id == a.arg for x in ast.walk(f)) and not is_resp(f, a)}
-        for _ in range(3):  # one pass per call level
+        for _ in range(3):
             for n in ast.walk(tree):
                 f = fns.get(n.func.id if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) else n.func.attr
                             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) else "")
@@ -1498,7 +1496,7 @@ def r7_identity(c: Ctx):
                             or isinstance(v, ast.Name) and v.id in aliases)
         targets = lambda n: n.targets if isinstance(n, ast.Assign) else [n.target]
         assigns = [n for n in ast.walk(tree) if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value is not None]
-        bound = lambda n: [x.id for t in targets(n) for x in ast.walk(t) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)]  # tuple targets too
+        bound = lambda n: [x.id for t in targets(n) for x in ast.walk(t) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)]
         for _ in range(2):
             aliases |= {t for n in assigns if is_hdr(n.value) for t in bound(n)}
         # data flow: a client header named x-user-* / x-channel-id read from request.headers, literally or through a loop variable
@@ -1517,7 +1515,7 @@ def r7_identity(c: Ctx):
                 if isinstance(n.func, ast.Attribute) and n.func.attr in ("append", "add", "extend", "update") and n.args:
                     grow(ast.unparse(n.func.value), n.args[0])
                 f = fns.get(n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else "")
-                if f:  # bind the call's arguments to the parameters of the helper they feed
+                if f:
                     params = [a.arg for a in f.args.args]
                     for q, a in zip(params[1:] if isinstance(n.func, ast.Attribute) and params[:1] in (["self"], ["cls"]) else params, n.args):
                         grow(q, a)
@@ -1525,7 +1523,7 @@ def r7_identity(c: Ctx):
                         if k.arg:
                             grow(k.arg, k.value)
 
-        def strings(v, seen=()):  # lowercase string constants of a collection expression
+        def strings(v, seen=()):
             key = ast.unparse(v)
             if key in seen:
                 return set()
@@ -1542,7 +1540,7 @@ def r7_identity(c: Ctx):
                 return {x.strip().lower() for r in strings(v.func.value, seen + (key,)) for x in r.split(sep)}
             if isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr in ("keys", "values", "items") and not v.args:
                 return strings(v.func.value, seen)
-            if isinstance(v, ast.Call) and v.args:  # chain(A, B), tuple(A), sorted(A)
+            if isinstance(v, ast.Call) and v.args:
                 return set().union(*[strings(a.value if isinstance(a, ast.Starred) else a, seen) for a in v.args])
             return strings(env[key], seen + (key,)) if key in env else set()
 
@@ -1550,7 +1548,7 @@ def r7_identity(c: Ctx):
         # a read inside an `if` test only checks or rejects a header; with a walrus it could bind the value, so those stay flagged
         exempt = {id(x) for i in ast.walk(tree) if isinstance(i, ast.If) and not any(isinstance(t, ast.NamedExpr) for t in ast.walk(i.test)) for x in ast.walk(i.test)}
 
-        def read_keys(root):  # key expression of every request.headers[...] / .get(...) under root
+        def read_keys(root):
             for r in ast.walk(root):
                 if isinstance(r, ast.Subscript) and isinstance(r.ctx, ast.Load) and is_hdr(r.value):
                     yield r, r.slice
@@ -1583,7 +1581,7 @@ def r7_identity(c: Ctx):
             if loads and all(id(x) in exempt for x in loads):
                 exempt |= {id(x) for x in ast.walk(n.value)}
 
-        def guard(test, var):  # names a guard keeps with `var in COLL` (a `not in` drops them)
+        def guard(test, var):
             return {x for t in ast.walk(test) if isinstance(t, ast.Compare) and isinstance(t.left, ast.Name) and t.left.id == var
                     for o, cmp in zip(t.ops, t.comparators) if isinstance(o, ast.In) for x in strings(cmp)}
 
@@ -1597,7 +1595,7 @@ def r7_identity(c: Ctx):
         for r, k in read_keys(tree):
             if id(r) not in exempt and ident(strings(k)):
                 flag(r)
-        for n in ast.walk(tree):  # an upstream x-user-* / x-channel-id value taken from any client header, not from the token
+        for n in ast.walk(tree):
             pairs = [(n.args[0], n.args[1])] if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "setdefault" and len(n.args) == 2 else \
                 [(t.slice, n.value) for t in n.targets if isinstance(t, ast.Subscript)] if isinstance(n, ast.Assign) else \
                 [(k, v) for k, v in zip(n.keys, n.values) if k] if isinstance(n, ast.Dict) else [tuple(n.elts)] if isinstance(n, ast.Tuple) and len(n.elts) == 2 else []
@@ -1607,7 +1605,7 @@ def r7_identity(c: Ctx):
                 flag(n)  # forward_v2(identity={..}) built from client data
         iters = {id(i.func) for n in ast.walk(tree) for i in ([n.iter] if isinstance(n, ast.For) else [g.iter for g in getattr(n, "generators", [])])
                  if isinstance(i, ast.Call) and isinstance(i.func, ast.Attribute)}  # `for k, v in request.headers.items()`: judged by its filter below
-        for n in ast.walk(tree):  # wholesale copies of the client headers
+        for n in ast.walk(tree):
             bad = isinstance(n, ast.Attribute) and id(n) not in iters and is_hdr(n.value) and n.attr in ("items", "keys", "values", "raw", "multi_items", "copy", "mutablecopy") \
                 or isinstance(n, ast.Call) and (any(k.arg in ("headers", None) and is_hdr(k.value) for k in n.keywords)
                                                 or any(is_hdr(a.value if isinstance(a, ast.Starred) else a) for a in n.args) and (isinstance(n.func, ast.Name) and n.func.id in ("dict", "list", "tuple", "set", "Headers", "MutableHeaders")
@@ -1623,7 +1621,7 @@ def r7_identity(c: Ctx):
             else:
                 continue
             for tgt, it, ifs, body in scopes:
-                tgt = tgt.elts[0] if isinstance(tgt, ast.Tuple) and tgt.elts else tgt  # `for k, v in headers.items()`: k is the name
+                tgt = tgt.elts[0] if isinstance(tgt, ast.Tuple) and tgt.elts else tgt
                 if not isinstance(tgt, ast.Name):
                     continue
                 conds = [(i, False) for i in ifs] + [(i.test, isinstance(i.body[0], ast.Continue)) for i in ast.walk(body) if isinstance(i, ast.If)]

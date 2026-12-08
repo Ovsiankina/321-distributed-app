@@ -148,7 +148,7 @@ def test_r4_db_keys_single_owner(tmp_path):
     }
     good = {
         "k8s/apps/auth.yaml": env.format(k="AUTH_DATABASE_URL", s="AUTH_DB_PASSWORD"),
-        "k8s/data/auth-db.yaml": env.format(k="X", s="AUTH_DB_PASSWORD"),  # same owner
+        "k8s/data/auth-db.yaml": env.format(k="X", s="AUTH_DB_PASSWORD"),
         "k8s/apps/catalog.yaml": env.format(k="CATALOG_DATABASE_URL", s="CATALOG_DB_PASSWORD"),
     }
     bad_and_good(tmp_path, "R4-one-owner", bad, good)
@@ -311,9 +311,6 @@ def test_cli_exit_codes_and_output(tmp_path):
     r = subprocess.run([sys.executable, str(script), "--root", str(tmp_path), "--rule", "BUS-contract"],
                        capture_output=True, text=True)
     assert (r.returncode, r.stdout) == (0, "")
-
-
-# --- hardened checks: each has a violating fake repo and a clean one ---
 
 
 def test_r1_host_exposure(tmp_path):

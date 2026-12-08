@@ -379,7 +379,6 @@ MUTATIONS = {
  "CONTROL: SPA calls /api/catalog (lint must fail)": add("frontend/src/lib/direct.ts", "export const v1 = () => fetch('/api/catalog/videos')\n"),
 }
 
-# The rule that must report each mutation (matched on the mutation name's prefix).
 EXPECT = {
     "CONTRACT: unspecified": "CONTRACT-openapi",
     "CONTRACT: shadowed": "CONTRACT-openapi",
@@ -410,7 +409,7 @@ def run_mutation(name, work):
 
 try:
     import pytest
-except ImportError:  # standalone run
+except ImportError:
     pytest = None
 
 if pytest:
