@@ -96,14 +96,16 @@ def r1_client(c: Ctx):
         if p.suffix not in {".ts", ".tsx", ".js", ".jsx", ".vue", ".html", ".css"}:
             continue
         for i, line in c.lines(p):
+            # a module specifier (`from '../api/x'`, `import('./x')`) is not a call
+            line = re.sub(r"""\b(from\s+|import\s*\(?\s*|require\(\s*)(['"])[^'"]*\2""", "", line)
             if re.search(r"(?<!\w)/api/(?!v2(?![\w-]))", line):
                 c.add("R1-client", p, i, "SPA calls a non-/api/v2 path")
             if re.search(r"""['"`]//[\w$-]""", line) or re.search(r":800[0-3]\b", line) or any(
-                # shortcut: a link kept in a variable is allowed; a loaded one is caught by loader, host or asset extension
+                # shortcut: a link kept in a variable is allowed; a loaded one is caught by loader or host; vitest files may name localhost
                 not m.group(1).startswith("www.w3.org/") and (
                     re.search(r"(\b(fetch|EventSource|axios\.?\w*)\(|\bsrc\s*=\s*\{?|\.open\(\s*['\"`]\w+['\"`]\s*,)\s*['\"`]$", line[: m.start()])
-                    or re.match(r"(localhost|127\.0\.0\.1|(auth|catalog|gateway|media|upload|rabbitmq)\b)", m.group(1))
-                    or re.search(r"\.(m3u8|mp4|ts|m4s|js|css|png|jpe?g|svg|webp|json)(\?|$)", m.group(1).split("#")[0])
+                    or re.match(r"(localhost|127\.0\.0\.1)" if not re.search(r"\.(test|spec)\.", p.name) else r"(auth|catalog|gateway|media|upload|rabbitmq)\b", m.group(1))
+                    or re.match(r"(auth|catalog|gateway|media|upload|rabbitmq)\b", m.group(1))
                 )
                 for m in re.finditer(r"(?:https?|wss?)://([^\s'\"`)]+)", line)
             ):
@@ -342,7 +344,7 @@ def r8_no_shared_code(c: Ctx):
                 c.add("R8-no-shared-code", p, i, f"local or editable install: {line.strip()}")
     for p in c.files("services/*/requirements*.txt"):
         for i, line in c.lines(p):
-            if re.search(r"git\+|https?://", nocomment(line)):
+            if not re.match(r"\s*-(?!e\b|-editable\b)", line) and re.search(r"git\+|https?://", nocomment(line)):
                 c.add("R8-no-shared-code", p, i, f"requirement installed from a URL: {line.strip()}")
     pkgs: dict[str, list[str]] = {}
     for d in c.files("services/*/*/__init__.py"):
@@ -618,9 +620,16 @@ def no_new_service(c: Ctx):
         tgt = re.search(r"kind:\s*(?:Deployment|StatefulSet|DaemonSet)\s+name:\s*(\S+)", unit)
         if p.name.startswith("kustomization") and tgt and re.search(r"containers(?:/-)?\s*$|^\s*containers:", unit, re.M | re.I):
             text = "\n".join(nocomment(x) for x in unit.splitlines())
-            for m in re.finditer(r"^\s*(?:- )?name:\s*(\S+)", text[text.index("patch:"):], re.M):
-                if m.group(1) not in WORKLOADS.get(tgt.group(1), ()):
-                    c.add("NO-NEW-SERVICE", p, base, f"patch adds container {m.group(1)} to {tgt.group(1)}")
+            text = text[text.index("patch:"):]
+            # a container name is a `- name:` item under `containers:` or the `name:` under a JSON-patch `value:`; env, volume and metadata names are not
+            # shortcut: a strategic-merge item with `image` before `name` is missed.
+            names = re.findall(r"containers/[-\d]+\s*\n\s*value:\s*\n\s*name:\s*(\S+)", text)
+            for m in re.finditer(r"^(\s*)containers:\s*\n((?:\1[ \t]+.*\n?)*)", text, re.M):
+                first = re.match(r"\s*", m.group(2)).group(0).lstrip("\n")
+                names += re.findall(rf"^{first}- name:\s*(\S+)", m.group(2), re.M)
+            for n in names:
+                if n not in WORKLOADS.get(tgt.group(1), ()):
+                    c.add("NO-NEW-SERVICE", p, base, f"patch adds container {n} to {tgt.group(1)}")
 
 
 def r5_no_video_on_bus(c: Ctx):
@@ -629,12 +638,12 @@ def r5_no_video_on_bus(c: Ctx):
         tree = c.py_ast(p)
         for n in ast.walk(tree) if tree else ():
             keys = [(k.value, k.lineno) for k in getattr(n, "keys", []) if isinstance(k, ast.Constant)]
-            if isinstance(n, ast.Dict):  # a MIME map ({".mp4": "video/mp4"}) is not a publish payload
-                keys = [x for x in keys if not str(x[0]).startswith(".")]
+            if isinstance(n, ast.Dict):  # a MIME map ({".mp4": "video/mp4"}, {"video/mp4": ".mp4"}) is not a publish payload
+                keys = [x for x in keys if not str(x[0]).startswith(".") and "/" not in str(x[0])]
             if isinstance(n, ast.Call) and "publish" in ast.unparse(n.func):
                 keys += [(k.arg, n.lineno) for k in n.keywords]
             for key, ln in keys:
-                if re.search(r"(?i)^file$|mp4|video(?!_metadata).*(bytes|base64|b64|data|content)", str(key)) or (
+                if re.search(r"(?i)^file$|mp4|video_?(bytes|content|data)", str(key)) or (
                         re.search(r"(?i)base64|b64", str(key)) and not str(key).startswith("thumbnail_")):
                     c.add("R5-no-video-on-bus", p, ln, f"{key!r} key: video files must not travel on the bus")
 

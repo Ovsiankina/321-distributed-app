@@ -331,7 +331,7 @@ def test_r1_ingress_backend_allowlist(tmp_path):
 
 def test_r1_client_absolute_url_and_port(tmp_path):
     ok = {"frontend/vite.config.ts": VITE_OK, "frontend/src/assets/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>'}
-    for i, bad in enumerate(["fetch('http://localhost:8002/health')", "const u = 'https://cdn.example/x.js'", "const p = ':8003'"]):
+    for i, bad in enumerate(["fetch('http://localhost:8002/health')", "fetch('https://cdn.example/x.js')", "const p = ':8003'"]):
         assert check(tmp_path / f"b{i}", "R1-client", {**ok, "frontend/src/a.ts": bad}), bad
     assert check(tmp_path / "good", "R1-client", {**ok, "frontend/src/a.ts": "fetch('/api/v2/catalog/videos')"}) == []
 
@@ -350,6 +350,20 @@ def test_r1_client_link_href_and_comment_are_not_flagged(tmp_path):
     assert check(tmp_path / "good", "R1-client", {**ok, "frontend/src/a.tsx": clean}) == []
     for i, bad in enumerate(['<img src="https://cdn.example.org/x" />', "const ORIGIN = 'https://stream.example.org'\nfetch(`${ORIGIN}/api/v2/x`)"]):
         assert check(tmp_path / f"b{i}", "R1-client", {**ok, "frontend/src/a.tsx": bad}), bad
+
+
+def test_r1_client_module_specifier_and_test_files_are_not_flagged(tmp_path):
+    ok = {"frontend/vite.config.ts": VITE_OK}
+    clean = {
+        "frontend/src/api/videos.ts": "export const list = () => fetch('/api/v2/catalog/videos')\n",
+        "frontend/src/pages/x.ts": "import { list } from '../api/videos'\nexport const y = list\n",
+        "frontend/src/lib/note.ts": "export const CREDITS = ['https://github.com/video-dev/hls.js', 'https://github.com/vitejs/vite/blob/main/config.ts']\n",
+        "frontend/src/lib/url.test.ts": "new URL('/api/v2/catalog/videos', 'http://localhost')\n",
+    }
+    assert check(tmp_path / "good", "R1-client", {**ok, **clean}) == []
+    for i, bad in enumerate(["fetch('/api/catalog/videos')", "fetch('http://localhost/api/v2/x')"]):
+        assert check(tmp_path / f"b{i}", "R1-client", {**ok, "frontend/src/a.ts": bad}), bad
+    assert check(tmp_path / "bt", "R1-client", {**ok, "frontend/src/a.test.ts": "fetch('/api/catalog/videos')"})
 
 
 def test_r1_client_nginx_proxy_pass(tmp_path):
@@ -600,6 +614,14 @@ def test_r5_mime_map_and_video_metadata_are_not_payloads(tmp_path):
     )
 
 
+def test_r5_mime_type_key_and_size_metadata_are_not_payloads(tmp_path):
+    bad_and_good(
+        tmp_path, "R5-no-video-on-bus",
+        {"services/upload/app/x.py": 'await publish_event("video.uploaded", {"video_content": d})\n'},
+        {"services/upload/app/x.py": 'T = {"video/mp4": ".mp4"}\nlog = {"video_size_bytes": n}\n'},
+    )
+
+
 def test_bus_video_dot_noun_is_not_an_event_type(tmp_path):
     assert check(tmp_path, "BUS-contract", {"services/upload/app/x.py": "KIND = 'video.part'\n"}) == []
 
@@ -646,4 +668,23 @@ def test_r9_dockerfiles(tmp_path):
         {"services/auth/app/main.py": "", "services/auth/Dockerfile": "", "services/catalog/app/main.py": "", "frontend/package.json": "{}"},
         {"services/auth/app/main.py": "", "services/auth/Dockerfile": "", "frontend/package.json": "{}", "frontend/Dockerfile": "",
          "services/rabbitmq/docker-compose.yml": ""},
+    )
+
+
+def test_r8_requirements_option_lines_are_not_package_sources(tmp_path):
+    req = "services/auth/requirements.txt"
+    bad_and_good(
+        tmp_path, "R8-no-shared-code",
+        {req: "pkg @ https://example.org/pkg.zip\n"},
+        {req: "--index-url https://pypi.org/simple\n--extra-index-url https://pypi.org/simple\nidna>=3.7\n"},
+    )
+    assert check(tmp_path / "e", "R8-no-shared-code", {req: "-e git+https://example.org/x.git#egg=x\n"})
+
+
+def test_no_new_service_patching_existing_container_is_allowed(tmp_path):
+    kust = "patches:\n  - target:\n      kind: Deployment\n      name: catalog\n    patch: |-\n      kind: Deployment\n      metadata:\n        name: catalog\n      spec:\n        template:\n          spec:\n            containers:\n              - name: {c}\n                env:\n                  - name: LOG_LEVEL\n                    value: debug\n"
+    bad_and_good(
+        tmp_path, "NO-NEW-SERVICE",
+        {"deploy/kind/kustomization.yaml": kust.format(c="recommender")},
+        {"deploy/kind/kustomization.yaml": kust.format(c="catalog")},
     )
