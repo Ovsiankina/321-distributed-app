@@ -78,6 +78,7 @@ MUTATIONS = {
  "R1 client: SPA new URL(path, absolute origin) then fetched": add("frontend/src/lib/direct.ts", "export const direct = (id: string) => {\n  const u = new URL(`/api/v2/stream/${id}`, 'https://stream.example.org')\n  return fetch(u)\n}\n"),
  "R1 client: v1 call hidden after a regex literal holding '/*'": add("frontend/src/lib/direct.ts", "const trim = (s: string) => s.replace(/\\/*$/, '')\nexport const v1 = () => fetch(trim('/api/catalog/videos'))\n"),
  "R1 client: v1 call after an apostrophe in JSX text and a comment": add("frontend/src/components/Hint.tsx", "export const Hint = () => (\n  <p>Aujourd'hui {/* x */}</p>\n)\nexport const v1 = () => fetch('/api/catalog/videos')\n"),
+ "R1 client: SPA fetch(new URL(path, absolute origin)) wrapped over three lines": add("frontend/src/lib/direct.ts", "export const videos = () =>\n  fetch(\n    new URL('/api/v2/catalog/videos', 'https://stream.example.org'),\n  )\n"),
  "R1 client: SPA nginx proxies to catalog": sub("frontend/nginx.conf", "location / {", "location /catalog/ { proxy_pass http://catalog:8002; }\n    location / {"),
  "R2: media calls catalog with http.client, URL from env": add("services/upload/app/peer.py",
    "import http.client, os\n\ndef title(video_id):\n    c = http.client.HTTPConnection(os.environ['PEER_HOST'], 8002)\n    c.request('GET', '/api/catalog/videos/' + video_id)\n    return c.getresponse().read()\n"),
@@ -322,6 +323,10 @@ MUTATIONS = {
  "New microservice: workload pulled as a remote kustomize resource": sub(KUST, "  - ../../k8s\n", "  - ../../k8s\n  - https://github.com/example/recommender//deploy?ref=v1\n"),
  "New microservice: workload pulled by kustomize helmCharts": add(KUST, "helmCharts:\n  - name: recommender\n    repo: https://charts.example.org\n    version: 1.2.3\n"),
  "New microservice: recommender Deployment with a quoted kind": add("k8s/apps/recommender.yaml", 'apiVersion: apps/v1\nkind: "Deployment"\nmetadata:\n  name: recommender\nspec:\n  template:\n    spec:\n      containers:\n        - name: recommender\n          image: stream321/recommender:1\n'),
+ "New microservice: recommender Deployment written as JSON in a .yaml file": add("k8s/apps/recommender.yaml", '{\n  "apiVersion": "apps/v1",\n  "kind": "Deployment",\n  "metadata": {"name": "recommender"},\n  "spec": {"template": {"spec": {"containers": [{"name": "recommender", "image": "stream321/recommender:1"}]}}}\n}\n'),
+ "New microservice: recommender Deployment in a .json manifest under k8s/": add("k8s/apps/recommender.json", '{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "recommender"}, "spec": {"template": {"spec": {"containers": [{"name": "recommender", "image": "stream321/recommender:1"}]}}}}'),
+ "New microservice: recommender as a core ReplicationController": add("k8s/apps/recommender.yaml", "apiVersion: v1\nkind: ReplicationController\nmetadata:\n  name: recommender\nspec:\n  replicas: 1\n  selector:\n    app: recommender\n  template:\n    spec:\n      containers:\n        - name: recommender\n          image: stream321/recommender:1\n"),
+ "New microservice: chart installed by a k3s HelmChart resource": add("k8s/apps/recommender.yaml", "apiVersion: helm.cattle.io/v1\nkind: HelmChart\nmetadata:\n  name: recommender\n  namespace: kube-system\nspec:\n  repo: https://charts.example.org\n  chart: recommender\n  targetNamespace: stream321\n"),
  "CONTROL: SPA calls /api/catalog (lint must fail)": add("frontend/src/lib/direct.ts", "export const v1 = () => fetch('/api/catalog/videos')\n"),
 }
 
