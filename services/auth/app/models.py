@@ -47,7 +47,7 @@ class VideoRef(Base):
     __tablename__ = "video_refs"
 
     video_id: Mapped[str] = mapped_column(_exact_string(128), primary_key=True)
-    title: Mapped[str] = mapped_column(String(255))
+    title: Mapped[str] = mapped_column(String(512))
     channel_id: Mapped[str] = mapped_column(_exact_string(64))
 
 

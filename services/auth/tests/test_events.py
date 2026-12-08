@@ -103,3 +103,76 @@ def test_handler_acks_after_commit_and_rejects_garbage(client):
     assert bad.calls == [("reject", False)]
     with SessionLocal() as db:
         assert db.get(VideoRef, "v1") is not None
+
+
+def test_handler_rejects_data_and_integrity_errors_without_requeue(monkeypatch):
+    from sqlalchemy.exc import DataError, IntegrityError
+
+    from app import bus
+
+    for exc in (DataError("s", {}, Exception()), IntegrityError("s", {}, Exception())):
+        def boom(*_a, _exc=exc):
+            raise _exc
+
+        monkeypatch.setattr(bus, "_apply", boom)
+        msg = FakeMessage(b"{}")
+        asyncio.run(bus.handle_message(msg))
+        assert msg.calls == [("reject", False)]
+
+
+def test_handler_pauses_then_requeues_transient_errors(monkeypatch):
+    from app import bus
+
+    slept = []
+
+    async def fake_sleep(s):
+        slept.append(s)
+
+    def boom(*_a):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(bus, "_apply", boom)
+    monkeypatch.setattr(bus.asyncio, "sleep", fake_sleep)
+    msg = FakeMessage(b"{}")
+    asyncio.run(bus.handle_message(msg))
+    assert msg.calls == [("nack", True)]
+    assert slept == [1]
+
+
+def test_consumer_retries_failed_connect_and_closes_connection(monkeypatch):
+    import aio_pika
+
+    from app import bus
+
+    attempts, sleeps = [], []
+
+    class Conn:
+        closed = False
+
+        async def channel(self):
+            raise RuntimeError("body error")
+
+        async def close(self):
+            self.closed = True
+
+    conns = []
+
+    async def fake_connect(url):
+        attempts.append(url)
+        if len(attempts) <= 2:
+            raise ConnectionError("rabbit down")
+        conns.append(Conn())
+        return conns[0]
+
+    async def fake_sleep(s):
+        sleeps.append(s)
+        if len(sleeps) == 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setenv("AUTH_AMQP_URL", "amqp://x")
+    monkeypatch.setattr(aio_pika, "connect_robust", fake_connect)
+    monkeypatch.setattr(bus.asyncio, "sleep", fake_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(bus.consume_video_events())
+    assert len(attempts) == 3 and sleeps == [5, 5, 5]
+    assert conns[0].closed
