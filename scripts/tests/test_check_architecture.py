@@ -1217,6 +1217,9 @@ def test_r7_gateway_relayed_or_derived_identity_is_flagged(tmp_path, src):
     'def _copy(upstream: httpx.Response):\n    return {k: v for k, v in upstream.headers.items() if k not in _HOP}\n',
     'def _copy(response):\n    return dict(response.headers)\n',
     'identity = require_jwt(request)\nforward_v2(request, identity=identity)\n',
+    'def _copy(res):\n    return {k: v for k, v in res.headers.items() if k not in _HOP}\n_copy(await client.get(u))\n',
+    'def _copy(r):\n    return {k: v for k, v in r.headers.items() if k not in _HOP}\nresp = await client.send(q)\n_copy(resp)\n',
+    'def _copy(res):\n    return res.status_code, dict(res.headers)\n',
 ])
 def test_r7_gateway_response_or_exception_headers_are_not_client_headers(tmp_path, src):
     assert not check(tmp_path, "R7-identity", {"services/gateway/app/proxy.py": src})

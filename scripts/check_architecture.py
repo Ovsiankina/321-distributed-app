@@ -1370,11 +1370,22 @@ def r7_identity(c: Ctx):
         # a Request is a parameter named request/req, annotated Request, or (unannotated, not named like a response, an upstream
         # or an exception) that reads .headers/.scope/.cookies or is handed a request at a call site; any other annotation (httpx.Response, HTTPException..) is not one
         params = lambda f: f.args.posonlyargs + f.args.args + f.args.kwonlyargs
+        # an unannotated parameter is a response when its .status_code/.content/.json()/.text is read, or a call site passes it an awaited / httpx result
+        got = {x.id for n in ast.walk(tree) if isinstance(n, (ast.Assign, ast.NamedExpr)) or isinstance(n, ast.withitem)
+               if any(isinstance(y, ast.Await) or "httpx" in ast.unparse(y) for y in ast.walk(n.value if not isinstance(n, ast.withitem) else n.context_expr))
+               for x in ast.walk(n.optional_vars if isinstance(n, ast.withitem) and n.optional_vars else n.targets[0] if isinstance(n, ast.Assign) else n.target)
+               if isinstance(x, ast.Name)}
+        resp_arg = lambda v: isinstance(v, ast.Await) or isinstance(v, ast.Name) and v.id in got
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+        is_resp = lambda f, a: any(isinstance(x, ast.Attribute) and x.attr in ("status_code", "content", "json", "text", "raise_for_status", "aread")
+                                   and isinstance(x.value, ast.Name) and x.value.id == a.arg for x in ast.walk(f)) or any(
+            resp_arg(v) for n in calls if getattr(n.func, "id", getattr(n.func, "attr", None)) == f.name
+            for q, v in list(zip(params(f), n.args)) + [(q, k.value) for k in n.keywords for q in params(f) if q.arg == k.arg] if q is a)
         reqs = {"request", "req"} | {a.arg for f in fns.values() for a in params(f)
-                                     if a.annotation and re.fullmatch(r"(?!httpx)[\w.]*Request", ast.unparse(a.annotation))
+                                     if a.annotation and re.search(r"(?<!httpx\.)\b(Request|HTTPConnection|WebSocket)\b", ast.unparse(a.annotation))
                                      or not a.annotation and not re.search(r"resp|upstream|exc|err", a.arg, re.I) and any(  # unannotated: it reads .headers/.scope/.cookies
                                          isinstance(x, ast.Attribute) and x.attr in ("headers", "scope", "cookies") and isinstance(x.value, ast.Name)
-                                         and x.value.id == a.arg for x in ast.walk(f))}
+                                         and x.value.id == a.arg for x in ast.walk(f)) and not is_resp(f, a)}
         for _ in range(3):  # one pass per call level
             for n in ast.walk(tree):
                 f = fns.get(n.func.id if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) else n.func.attr
@@ -1456,7 +1467,11 @@ def r7_identity(c: Ctx):
         # the Authorization header only feeds the token decoding, so what is derived from it is the token's identity, not the client's
         auth = {id(x) for r, k in read_keys(tree) if strings(k) == {"authorization"} for x in ast.walk(r)}
         tainted, tfn, grown = set(aliases), set(), True  # tfn: helpers whose return value is tainted (followed one level, by fixpoint)
-        is_q = lambda v: isinstance(v, ast.Attribute) and v.attr in ("query_params", "path_params") and isinstance(v.value, ast.Name) and v.value.id in reqs
+        is_q = lambda v: (isinstance(v, ast.Attribute) and v.attr in ("query_params", "path_params") and isinstance(v.value, ast.Name) and v.value.id in reqs
+                          or isinstance(v, ast.Attribute) and v.attr == "query" and isinstance(v.value, ast.Attribute) and v.value.attr == "url"  # request.url.query
+                          and isinstance(v.value.value, ast.Name) and v.value.value.id in reqs
+                          or isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr in ("json", "form", "body")  # the request body
+                          and isinstance(v.func.value, ast.Name) and v.func.value.id in reqs)
         taint = lambda x: (is_hdr(x) and id(x) not in auth or is_q(x) or isinstance(x, ast.Name) and x.id in tainted
                            or isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id in tfn)
         while grown:

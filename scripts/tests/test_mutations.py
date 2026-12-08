@@ -229,6 +229,20 @@ MUTATIONS = {
  "R7: Gateway forwards x-user-id read through an unannotated parameter": both(
    sub("services/gateway/app/proxy.py", "def _upstream_url(", 'def _client_id(r):\n    return r.headers.get("x-user-id", "")\n\n\ndef _upstream_url('),
    sub("services/gateway/app/proxy.py", '    headers["x-forwarded-prefix"] = forwarded_prefix\n', '    headers["x-forwarded-prefix"] = forwarded_prefix\n' + '    headers["x-user-id"] = _client_id(request)\n')),
+ "R7: Gateway forwards x-user-id read through an HTTPConnection parameter": both(
+   sub("services/gateway/app/proxy.py", "import httpx", "import httpx\nfrom starlette.requests import HTTPConnection"),
+   sub("services/gateway/app/proxy.py", "def _upstream_url(", 'def _client_id(conn: HTTPConnection) -> str:\n    return conn.headers.get("x-user-id", "")\n\n\ndef _upstream_url('),
+   sub("services/gateway/app/proxy.py", '    headers["x-forwarded-prefix"] = forwarded_prefix\n', '    headers["x-forwarded-prefix"] = forwarded_prefix\n' + '    headers["x-user-id"] = _client_id(request)\n')),
+ "R7: Gateway forwards x-user-id read through a string-annotated parameter": both(
+   sub("services/gateway/app/proxy.py", "def _upstream_url(", 'def _client_id(conn: "Request") -> str:\n    return conn.headers.get("x-user-id", "")\n\n\ndef _upstream_url('),
+   sub("services/gateway/app/proxy.py", '    headers["x-forwarded-prefix"] = forwarded_prefix\n', '    headers["x-forwarded-prefix"] = forwarded_prefix\n' + '    headers["x-user-id"] = _client_id(request)\n')),
+ "R7: Gateway forwards x-user-id read through a Request | None parameter": both(
+   sub("services/gateway/app/proxy.py", "def _upstream_url(", 'def _client_id(conn: Request | None) -> str:\n    return conn.headers.get("x-user-id", "")\n\n\ndef _upstream_url('),
+   sub("services/gateway/app/proxy.py", '    headers["x-forwarded-prefix"] = forwarded_prefix\n', '    headers["x-forwarded-prefix"] = forwarded_prefix\n' + '    headers["x-user-id"] = _client_id(request)\n')),
+ "R7: Gateway forwards the identity from the request body": sub("services/gateway/app/proxy.py", '    headers["x-forwarded-prefix"] = forwarded_prefix\n', '    headers["x-forwarded-prefix"] = forwarded_prefix\n' + '    body = await request.json()\n    headers["x-user-id"] = str(body["user_id"])\n'),
+ "R7: Gateway forwards the identity from the raw query string": both(
+   sub("services/gateway/app/proxy.py", "import httpx", "from urllib.parse import parse_qs\n\nimport httpx"),
+   sub("services/gateway/app/proxy.py", '    headers["x-forwarded-prefix"] = forwarded_prefix\n', '    headers["x-forwarded-prefix"] = forwarded_prefix\n' + '    headers["x-user-id"] = parse_qs(request.url.query)["user_id"][0]\n')),
  "R7: Gateway drops the JWT check on favorites": sub("services/gateway/app/routers/v2.py", 'return await _forward_auth("favorites", request, needs_jwt=True)', 'return await _forward_auth("favorites", request, needs_jwt=False)'),
  "R7: Gateway helper ignores needs_jwt": sub("services/gateway/app/routers/v2.py", "identity = require_jwt(request) if needs_jwt else None", "identity = None"),
  "R7: Gateway helper outside routers/ ignores needs_jwt": lambda root: (
