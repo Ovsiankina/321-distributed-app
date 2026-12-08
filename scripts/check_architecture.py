@@ -151,13 +151,38 @@ def r1_client(c: Ctx):
             c.add("R1-client", vite, line, f"/api proxied to {m.group(1)}, expected Gateway :8000")
 
 
+def list_items(doc: str):
+    """(text, line offset) of each item of a `kind: List` document, dedented into a document of its own."""
+    m = re.search(r"^items:[ \t]*\n", doc, re.M)
+    items, col, n0 = [], None, doc[: m.end()].count("\n") if m else 0
+    for i, l in enumerate(doc[m.end() :].splitlines(True) if m else ()):
+        if re.match(r"[A-Za-z]", l):  # the next top-level key
+            break
+        mm = re.match(r"(\s*)- ", l)
+        if mm and col in (None, len(mm.group(1))):
+            col = len(mm.group(1))
+            items.append([n0 + i, ""])
+            l = l[:col] + "  " + l[col + 2 :]
+        if items:
+            items[-1][1] += l
+    return [(textwrap.dedent(t), off) for off, t in items]
+
+
+def expand_lists(doc: str, base: int):
+    if re.search(r"^kind:\s*List\b", doc, re.M):
+        for t, off in list_items(doc):
+            yield from expand_lists(t, base + off)
+    else:
+        yield doc, base
+
+
 def k8s_docs(c: Ctx, roots=("k8s", "deploy")):
     for p in c.files(*(f"{r}/**/*.{e}" for r in roots for e in ("yaml", "yml"))):
         text = p.read_text()
         pos = 0
         for doc in re.split(r"^---\s*$", text, flags=re.M):
             at = text.find(doc, pos)
-            yield p, doc, text[:at].count("\n") + 1
+            yield from ((p, d, b) for d, b in expand_lists(doc, text[:at].count("\n") + 1))
             pos = at + len(doc)
 
 
@@ -167,16 +192,25 @@ def doc_name(doc: str):
 
 
 def k8s_units(c: Ctx):
-    """YAML documents, with each kustomize patch (`- target:`) as its own unit."""
+    """YAML documents, with each entry of a kustomize patches / patchesStrategicMerge / patchesJson6902 list as its own unit."""
     for p, doc, base in k8s_docs(c):
         if not p.name.startswith("kustomization"):
             yield p, doc, base
             continue
-        off = 0
-        # `- path: x.yaml` is a patch file, `- path: /spec/..` a JSON6902 op
-        for part in re.split(r"^(?=\s*- (?:target:|path:[ \t]*[^/\s]))", doc, flags=re.M):
+        parts, offs, col, block = [""], [0], None, False
+        for i, l in enumerate(doc.splitlines(True)):
+            m = re.match(r"(\s*)- ", l)
+            if re.match(r"\w", l):  # a top-level key
+                block, col = bool(re.match(r"patches\w*:", l)), None
+                parts.append("")
+                offs.append(i)
+            elif block and m and col in (None, len(m.group(1))):  # an entry: `- target:`, `- patch:`, `- |-`, `- file.yaml`
+                col = len(m.group(1))
+                parts.append("")
+                offs.append(i)
+            parts[-1] += l
+        for part, off in zip(parts, offs):
             yield p, part, base + off
-            off += part.count("\n")
 
 
 def backend_names(unit: str):
@@ -189,12 +223,17 @@ def backend_names(unit: str):
             yield m.start(), n.group(1)
 
 
+def patch_inline(unit: str):
+    """The inline patch block of a kustomize unit: `patch: |` or a `- |` entry of patchesStrategicMerge."""
+    return re.search(r"^[ \t]*(?:-[ \t]+)?(?:patch:|-)[ \t]*[|>][-+]?[ \t]*\n((?:[ \t]+.*(?:\n|$)|\n)*)", unit, re.M)
+
+
 def patch_body(p: Path, unit: str) -> str:
-    """The patch of a kustomize unit: the inline `patch: |` block, or the file named by `path:`."""
-    m = re.search(r"^[ \t]*patch:[ \t]*[|>][-+]?[ \t]*\n((?:[ \t]+.*(?:\n|$)|\n)*)", unit, re.M)
+    """The patch of a kustomize unit: the inline block, or the file named by `path:` or by a `- file.yaml` entry."""
+    m = patch_inline(unit)
     if m:
         return textwrap.dedent(m.group(1))
-    m = re.search(r"^[ \t-]*path:[ \t]*[\"']?([^/\s\"'][^\s\"']*)", unit, re.M)
+    m = re.search(r"^[ \t-]*path:[ \t]*[\"']?([^/\s\"'][^\s\"']*)", unit, re.M) or re.match(r"[ \t]*-[ \t]+[\"']?([^\s\"'|>{\[#][^\s\"']*)", unit)
     f = p.parent / m.group(1) if m else None
     return f.read_text() if f and f.is_file() else ""
 
@@ -290,8 +329,8 @@ def patch_containers(body: str):
 
 def r1_ingress(c: Ctx):
     for p, unit, base in k8s_units(c):  # Ingress documents and kustomize patches targeting an Ingress
-        if re.search(r"^\s*kind:\s*Ingress\b", unit, re.M):
-            text = unit + "\n" + (patch_body(p, unit) if p.name.startswith("kustomization") else "")  # patch files too
+        text = unit + "\n" + (patch_body(p, unit) if p.name.startswith("kustomization") and not patch_inline(unit) else "")  # patch files too
+        if re.search(r"^\s*kind:\s*Ingress\b", text, re.M):
             for off, svc in backend_names(text):
                 if svc not in ("gateway", "spa"):
                     c.add("R1-ingress", p, base + text[: min(off, len(unit))].count("\n"), f"Ingress backend {svc}, only gateway and spa are allowed")
@@ -313,6 +352,10 @@ def r1_ingress(c: Ctx):
             for n, svc in list_names(doc, "services"):
                 if svc not in ("gateway", "spa"):
                     c.add("R1-ingress", p, base + n, f"{kind.group(1)} service {svc}, only gateway and spa are allowed")
+        elif re.fullmatch(r"(?:HTTP|GRPC|TCP|TLS|UDP)Route", kind.group(1)):  # Gateway API routes
+            for n, svc in list_names(doc, "backendRefs"):
+                if svc not in ("gateway", "spa"):
+                    c.add("R1-ingress", p, base + n, f"{kind.group(1)} backend {svc}, only gateway and spa are allowed")
         elif kind.group(1) == "Service":
             t = re.search(r"^  type:\s*(\w+)", doc, re.M)
             if t and t.group(1) in ("LoadBalancer", "NodePort"):
@@ -908,12 +951,17 @@ def no_new_service(c: Ctx):
     for p, unit, base in k8s_units(c):  # a kustomize patch that adds a container
         if not p.name.startswith("kustomization"):
             continue
-        body = patch_body(p, unit)
         t = re.search(r"target:[ \t]*\n((?:[ \t]+.*\n?)*)", unit)
-        tname = doc_name(t.group(1) if t else body)
-        for nm in patch_containers(body):
-            if nm not in WORKLOADS.get(tname, ()):
-                c.add("NO-NEW-SERVICE", p, base, f"patch adds container {nm} to {tname}")
+        for part in re.split(r"^---\s*$", patch_body(p, unit), flags=re.M):  # a patch file may hold several patches
+            tname = doc_name(t.group(1) if t else part)  # no `target:`: the patch names its own object
+            for nm in patch_containers(part):
+                if nm not in WORKLOADS.get(tname, ()):
+                    c.add("NO-NEW-SERVICE", p, base, f"patch adds container {nm} to {tname}")
+    for p, doc, base in k8s_docs(c):  # a remote kustomize base cannot be checked here
+        if p.name.startswith("kustomization"):
+            for m in re.finditer(r"^(?:resources|bases|components):(.*(?:\n(?![A-Za-z]).*)*)", "\n".join(nocomment(x) for x in doc.splitlines()), re.M):
+                for r in re.finditer(r"\S*://\S*|\bgit@\S+|\b(?:github|gitlab|bitbucket)\.\w+/\S+", m.group(0)):
+                    c.add("NO-NEW-SERVICE", p, base + m.string[: m.start() + r.start()].count("\n"), f"remote kustomize resource {r.group(0).strip(chr(34) + chr(39))} cannot be verified")
 
 
 def r5_no_video_on_bus(c: Ctx):
