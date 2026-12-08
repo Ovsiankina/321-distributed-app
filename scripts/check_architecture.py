@@ -1172,16 +1172,23 @@ def r7_identity(c: Ctx):
         tree = c.py_ast(p) or ast.Module([], [])
         fns = {f.name: f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
         # names of the Request parameters, and of the names bound to their `.headers` (one file-wide scope: over-approximates)
-        reqs = {"request", "req"} | {a.arg for f in fns.values() for a in f.args.args + f.args.kwonlyargs
-                                     if a.annotation and re.fullmatch(r"(?!httpx)[\w.]*Request", ast.unparse(a.annotation))}
+        # a Request is any parameter annotated so, or (unless annotated as a Response) whose .headers / .scope / .cookies is read
+        reads_req = lambda f, a: any(isinstance(x, ast.Attribute) and x.attr in ("headers", "scope", "cookies") and isinstance(x.value, ast.Name)
+                                     and x.value.id == a.arg for x in ast.walk(f))
+        reqs = {"request", "req"} | {a.arg for f in fns.values() for a in f.args.posonlyargs + f.args.args + f.args.kwonlyargs
+                                     if a.annotation and re.fullmatch(r"(?!httpx)[\w.]*Request", ast.unparse(a.annotation))
+                                     or not (a.annotation and "Response" in ast.unparse(a.annotation)) and reads_req(f, a)}
         aliases = set()
-        is_hdr = lambda v: (isinstance(v, ast.Attribute) and v.attr == "headers" and isinstance(v.value, ast.Name) and v.value.id in reqs
+        scope = lambda v: isinstance(v, ast.Attribute) and v.attr == "scope" and isinstance(v.value, ast.Name) and v.value.id in reqs
+        is_hdr = lambda v: (isinstance(v, ast.Attribute) and v.attr in ("headers", "cookies") and isinstance(v.value, ast.Name) and v.value.id in reqs
+                            or isinstance(v, ast.Subscript) and scope(v.value) and "headers" in ast.unparse(v.slice)
+                            or isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr == "get" and scope(v.func.value)
+                            and bool(v.args) and "headers" in ast.unparse(v.args[0])
                             or isinstance(v, ast.Name) and v.id in aliases)
         targets = lambda n: n.targets if isinstance(n, ast.Assign) else [n.target]
         assigns = [n for n in ast.walk(tree) if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None]
         for _ in range(2):
             aliases |= {t.id for n in assigns if is_hdr(n.value) for t in targets(n) if isinstance(t, ast.Name)}
-        tainted = aliases | {t.id for n in assigns if any(is_hdr(x) for x in ast.walk(n.value)) for t in targets(n) if isinstance(t, ast.Name)}
         # data flow: a client header named x-user-* / x-channel-id read from request.headers, literally or through a loop variable
         env = {}  # "NAME" / "cfg.attr" / parameter -> assigned value, to resolve a collection through constants, attributes and one call level
 
@@ -1191,7 +1198,7 @@ def r7_identity(c: Ctx):
         for n in ast.walk(tree):
             if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
                 for t in targets(n):
-                    env.setdefault(ast.unparse(t), n.value)
+                    grow(ast.unparse(t), n.value)
             elif isinstance(n, ast.AugAssign):
                 grow(ast.unparse(n.target), n.value)
             elif isinstance(n, ast.Call):
@@ -1223,8 +1230,8 @@ def r7_identity(c: Ctx):
                 return {x.strip().lower() for r in strings(v.func.value, seen + (key,)) for x in r.split(sep)}
             if isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr in ("keys", "values", "items") and not v.args:
                 return strings(v.func.value, seen)
-            if isinstance(v, ast.Call) and v.args:
-                return strings(v.args[0], seen)
+            if isinstance(v, ast.Call) and v.args:  # chain(A, B), tuple(A), sorted(A)
+                return set().union(*[strings(a.value if isinstance(a, ast.Starred) else a, seen) for a in v.args])
             return strings(env[key], seen + (key,)) if key in env else set()
 
         ident = lambda names: any(re.match(r"x-(user-.*|channel-id)$", x) for x in names)
@@ -1237,6 +1244,24 @@ def r7_identity(c: Ctx):
                     yield r, r.slice
                 elif isinstance(r, ast.Call) and r.args and isinstance(r.func, ast.Attribute) and r.func.attr in ("get", "getlist") and is_hdr(r.func.value):
                     yield r, r.args[0]
+
+        # a name is tainted when it is assigned (any number of plain assignments) from a client header, a cookie or a tainted name;
+        # the Authorization header only feeds the token decoding, so what is derived from it is the token's identity, not the client's
+        auth = {id(x) for r, k in read_keys(tree) if strings(k) == {"authorization"} for x in ast.walk(r)}
+        tainted, grown = set(aliases), True
+        while grown:
+            grown = False
+            for n in assigns:
+                if any(is_hdr(x) and id(x) not in auth or isinstance(x, ast.Name) and x.id in tainted for x in ast.walk(n.value)):
+                    for t in targets(n):
+                        if isinstance(t, ast.Name) and t.id not in tainted:
+                            tainted.add(t.id)
+                            grown = True
+        for n in assigns:  # `x = request.headers.get("x-user-id")` only tested afterwards (`if x: raise`) is a rejection, like a read in an `if`
+            t = targets(n)
+            loads = [x for x in ast.walk(tree) if len(t) == 1 and isinstance(t[0], ast.Name) and isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load) and x.id == t[0].id]
+            if loads and all(id(x) in exempt for x in loads):
+                exempt |= {id(x) for x in ast.walk(n.value)}
 
         def guard(test, var):  # names a guard keeps with `var in COLL` (a `not in` drops them)
             return {x for t in ast.walk(test) if isinstance(t, ast.Compare) and isinstance(t.left, ast.Name) and t.left.id == var
@@ -1253,12 +1278,15 @@ def r7_identity(c: Ctx):
             if id(r) not in exempt and ident(strings(k)):
                 flag(r)
         for n in ast.walk(tree):  # an upstream x-user-* / x-channel-id value taken from any client header, not from the token
-            pairs = [(t.slice, n.value) for t in n.targets if isinstance(t, ast.Subscript)] if isinstance(n, ast.Assign) else \
+            pairs = [(n.args[0], n.args[1])] if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "setdefault" and len(n.args) == 2 else \
+                [(t.slice, n.value) for t in n.targets if isinstance(t, ast.Subscript)] if isinstance(n, ast.Assign) else \
                 [(k, v) for k, v in zip(n.keys, n.values) if k] if isinstance(n, ast.Dict) else [tuple(n.elts)] if isinstance(n, ast.Tuple) and len(n.elts) == 2 else []
             if any(ident(strings(k)) and any(is_hdr(x) or isinstance(x, ast.Name) and x.id in tainted for x in ast.walk(v)) for k, v in pairs):
                 flag(n)
+        iters = {id(i.func) for n in ast.walk(tree) for i in ([n.iter] if isinstance(n, ast.For) else [g.iter for g in getattr(n, "generators", [])])
+                 if isinstance(i, ast.Call) and isinstance(i.func, ast.Attribute)}  # `for k, v in request.headers.items()`: judged by its filter below
         for n in ast.walk(tree):  # wholesale copies of the client headers
-            bad = isinstance(n, ast.Attribute) and is_hdr(n.value) and n.attr in ("items", "keys", "values", "raw", "multi_items", "copy", "mutablecopy") \
+            bad = isinstance(n, ast.Attribute) and id(n) not in iters and is_hdr(n.value) and n.attr in ("items", "keys", "values", "raw", "multi_items", "copy", "mutablecopy") \
                 or isinstance(n, ast.Call) and (any(k.arg in ("headers", None) and is_hdr(k.value) for k in n.keywords)
                                                 or any(is_hdr(a.value if isinstance(a, ast.Starred) else a) for a in n.args) and (isinstance(n.func, ast.Name) and n.func.id in ("dict", "list", "tuple", "set", "Headers", "MutableHeaders")
                                                                                                                                    or any(isinstance(a, ast.Starred) for a in n.args))) \
