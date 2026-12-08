@@ -638,6 +638,40 @@ def test_no_new_service(tmp_path):
         )
 
 
+POD = "kind: Deployment\nmetadata:\n  name: catalog\nspec:\n  template:\n    spec:\n"
+SP = "apiVersion: apps/v1\n" + POD
+KUST = "resources:\n  - ../../k8s\npatches:\n  - target:\n      kind: {kind}\n      name: {name}\n    patch: |-\n{body}"
+
+
+@pytest.mark.parametrize("kind,name,body", [
+    ("Deployment", "catalog", SP + "      volumes:\n        - name: tmp\n          emptyDir: {}\n      containers:\n        - name: catalog\n          resources:\n            limits:\n              memory: 256Mi\n          ports:\n            - name: http\n              containerPort: 8002\n          volumeMounts:\n            - name: tmp\n              mountPath: /tmp"),
+    ("Deployment", "catalog", "- op: replace\n  path: /spec/template/spec/containers/0/image\n  value: stream321/catalog:kind"),
+    ("Deployment", "catalog", "- op: add\n  path: /spec/template/spec/containers/0/volumeMounts\n  value:\n    - name: tmp\n      mountPath: /tmp"),
+    ("Deployment", "catalog", SP + "      containers:\n      - name: catalog\n        env:\n        - name: LOG_LEVEL\n          value: debug"),
+    ("Deployment", "catalog", "- op: replace\n  path: /spec/template/spec/containers/0\n  value:\n    name: catalog\n    image: stream321/catalog:kind"),
+    ("StatefulSet", "rabbitmq", "apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: rabbitmq\nspec:\n  template:\n    spec:\n      containers:\n        - name: rabbitmq\n          env:\n            - name: RABBITMQ_LOGS\n              value: '-'"),
+    ("Deployment", "traefik", "- op: add\n  path: /spec/template/spec/containers/0/ports/0/hostPort\n  value: 80"),
+])
+def test_legit_kustomize_patches(tmp_path, kind, name, body):
+    patch = KUST.format(kind=kind, name=name, body="".join("      " + l + "\n" for l in body.splitlines()))
+    for rule in ("NO-NEW-SERVICE", "R1-ingress"):
+        assert check(tmp_path / rule, rule, {"deploy/kind/kustomization.yaml": patch}) == []
+
+
+def test_legit_container_list_forms(tmp_path):
+    flow = POD + "      volumes: [{name: tmp, emptyDir: {}}]\n      containers: [{name: catalog, image: x, ports: [{name: http}]}]\n"
+    unind = POD + "      containers:\n      - name: catalog\n        image: x\n        ports:\n        - name: http\n"
+    for k, text in {"flow": flow, "unind": unind}.items():
+        assert check(tmp_path / k, "NO-NEW-SERVICE", {"k8s/apps/catalog.yaml": text}) == []
+
+
+def test_r1_ingress_traefik_route_and_external_ips(tmp_path):
+    route = "apiVersion: traefik.io/v1alpha1\nkind: IngressRoute\nspec:\n  routes:\n    - services:\n        - name: {n}\n          port: 8000\n"
+    bad_and_good(tmp_path / "rt", "R1-ingress", {"k8s/r.yaml": route.format(n="media")}, {"k8s/r.yaml": route.format(n="gateway")})
+    ext = "kind: Service\nmetadata:\n  name: {n}\nspec:\n  externalIPs:\n    - 10.0.0.1\n"
+    bad_and_good(tmp_path / "ext", "R1-ingress", {"k8s/s.yaml": ext.format(n="catalog")}, {"k8s/s.yaml": ext.format(n="traefik")})
+
+
 def test_r5_no_video_key_in_payload(tmp_path):
     bad_and_good(
         tmp_path, "R5-no-video-on-bus",

@@ -6,8 +6,10 @@ Prints `RULE path:line message` per violation, exits 1 if any.
 """
 import argparse
 import ast
+import json
 import re
 import sys
+import textwrap
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -156,7 +158,8 @@ def k8s_units(c: Ctx):
             yield p, doc, base
             continue
         off = 0
-        for part in re.split(r"^(?=\s*- target:)", doc, flags=re.M):
+        # `- path: x.yaml` is a patch file, `- path: /spec/..` a JSON6902 op
+        for part in re.split(r"^(?=\s*- (?:target:|path:[ \t]*[^/\s]))", doc, flags=re.M):
             yield p, part, base + off
             off += part.count("\n")
 
@@ -171,19 +174,119 @@ def backend_names(unit: str):
             yield m.start(), n.group(1)
 
 
+def patch_body(p: Path, unit: str) -> str:
+    """The patch of a kustomize unit: the inline `patch: |` block, or the file named by `path:`."""
+    m = re.search(r"^[ \t]*patch:[ \t]*[|>][-+]?[ \t]*\n((?:[ \t]+.*(?:\n|$)|\n)*)", unit, re.M)
+    if m:
+        return textwrap.dedent(m.group(1))
+    m = re.search(r"^[ \t-]*path:[ \t]*[\"']?([^/\s\"'][^\s\"']*)", unit, re.M)
+    f = p.parent / m.group(1) if m else None
+    return f.read_text() if f and f.is_file() else ""
+
+
+def list_names(text: str, keys: str = "initContainers|containers"):
+    """(line, name) of each item's own `name:` under a `<keys>:` list: block (indented or not) or flow, any key order."""
+    text = "\n".join(nocomment(x) for x in text.splitlines())
+    lines = text.splitlines()
+
+    def flow(s):  # names of the `{...}` items of a flow list `[...]`
+        depth, start = 0, 0
+        for i, ch in enumerate(s):
+            if ch in "[{":
+                depth += 1
+                start = i if depth == 2 else start
+            elif ch in "]}":
+                if depth == 2:
+                    inner = s[start + 1 : i]
+                    while (t := re.sub(r"[\[{][^\[\]{}]*[\]}]", "", inner)) != inner:  # drop nested ports/env
+                        inner = t
+                    yield from re.findall(r"(?:^|,)\s*[\"']?name[\"']?:\s*[\"']?([\w.-]+)", inner)
+                depth -= 1
+                if depth == 0:
+                    return
+
+    for m in re.finditer(rf"(?<![\w-])[\"']?(?:{keys})[\"']?:[ \t]*(?=\[|$)", text, re.M):
+        n0 = text.count("\n", 0, m.start())
+        if text[m.end() :].startswith("["):
+            for nm in flow(text[m.end() :]):
+                yield n0, nm
+            continue
+        ind = m.start() - (text.rfind("\n", 0, m.start()) + 1)
+        item = key = None
+        for n in range(n0 + 1, len(lines)):
+            if not lines[n].strip():
+                continue
+            mm = re.match(r"^(\s*)(- )?(.*)", lines[n])
+            col = len(mm.group(1))
+            if col < ind or (col == ind and not mm.group(2)):
+                break
+            if mm.group(2) and item is None:
+                item = col
+            if mm.group(2) and col == item:
+                key = item + 2  # column of the item's keys, whatever their order
+                if mm.group(3).startswith("{"):
+                    for nm in flow("[" + mm.group(3) + "]"):
+                        yield n, nm
+                    continue
+            elif mm.group(2) or col != key:  # a nested list or a deeper key
+                continue
+            nm = re.match(r"[\"']?name[\"']?:\s*[\"']?([\w.-]+)", mm.group(3))
+            if nm:
+                yield n, nm.group(1)
+
+
+def json_patch_ops(body: str):
+    """(path, value text) of each JSON6902 op, from a JSON array or a YAML block list, in any key order."""
+    try:
+        return [(o.get("path", ""), json.dumps(o.get("value"))) for o in json.loads(body)]
+    except (ValueError, TypeError, AttributeError):
+        pass
+    ops = []
+    col = min((len(l) - len(l.lstrip()) for l in body.splitlines() if l.lstrip().startswith("- ")), default=0)
+    for item in re.split(rf"^(?= {{{col}}}- )", body, flags=re.M)[1:]:
+        k, path, val, on = col + 2, "", [], False
+        for l in item.replace("- ", "  ", 1).splitlines():
+            m = re.match(rf" {{{k}}}(\w+):[ \t]*(.*)", l)
+            if m or (on and l.strip() and len(l) - len(l.lstrip()) <= k and not l.lstrip().startswith("- ")):
+                on = bool(m) and m.group(1) == "value"
+                path = m.group(2) if m and m.group(1) == "path" else path
+                val = [m.group(2)] if on else val
+            elif on:
+                val.append(l)
+        ops.append((path.strip("\"' "), "\n".join(val[:1]) + "\n" + textwrap.dedent("\n".join(val[1:]))))
+    return ops
+
+
+def patch_containers(body: str):
+    """Container names a kustomize patch adds or replaces: strategic merge or JSON6902, flow or block."""
+    ops = json_patch_ops(body) if re.match(r"\s*(\[|- )", body) else []
+    if not ops:
+        yield from (nm for _, nm in list_names(body))
+    for path, val in ops:
+        m = re.search(r"/(?:init)?[cC]ontainers(/[-\d]+)?$", path)
+        v = textwrap.dedent(val).strip()
+        if m and m.group(1):  # one container
+            yield from (nm for _, nm in list_names("containers:\n- " + v.replace("\n", "\n  ")))
+        elif m:  # the whole list
+            yield from (nm for _, nm in list_names("containers: " + v if v.startswith("[") else "containers:\n" + v))
+        elif "/spec/template/spec/containers".startswith(path):  # a bigger object holding the lists
+            yield from (nm for _, nm in list_names(v))
+
+
 def r1_ingress(c: Ctx):
     for p, unit, base in k8s_units(c):  # Ingress documents and kustomize patches targeting an Ingress
         if re.search(r"^\s*kind:\s*Ingress\b", unit, re.M):
-            for off, svc in backend_names(unit):
+            text = unit + "\n" + (patch_body(p, unit) if p.name.startswith("kustomization") else "")  # patch files too
+            for off, svc in backend_names(text):
                 if svc not in ("gateway", "spa"):
-                    c.add("R1-ingress", p, base + unit[:off].count("\n"), f"Ingress backend {svc}, only gateway and spa are allowed")
+                    c.add("R1-ingress", p, base + text[: min(off, len(unit))].count("\n"), f"Ingress backend {svc}, only gateway and spa are allowed")
     for p, unit, base in k8s_units(c):
         if re.search(r"^kind:\s*Cluster\b", unit, re.M):  # kind-config.yaml maps host ports on purpose
             continue
         name = doc_name(unit)
         for i, line in enumerate(unit.splitlines()):
-            m = re.search(r"\b(hostNetwork:\s*true|hostPort|NodePort|nodePort|LoadBalancer)\b", nocomment(line))
-            if m and not (m.group(1) in ("hostPort", "LoadBalancer") and name == "traefik"):
+            m = re.search(r"\b(hostNetwork:\s*true|hostPort|NodePort|nodePort|LoadBalancer|externalIPs)\b", nocomment(line))
+            if m and not (m.group(1) in ("hostPort", "LoadBalancer", "externalIPs") and name == "traefik"):
                 c.add("R1-ingress", p, base + i, f"{m.group(1).split(':')[0]} exposes a workload outside the Ingress")
     for p, doc, base in k8s_docs(c):
         kind = re.search(r"^kind:\s*(\w+)", doc, re.M)
@@ -191,7 +294,11 @@ def r1_ingress(c: Ctx):
             continue
         name = re.search(r"^  name:\s*(\S+)", doc, re.M)
         name = name.group(1) if name else "?"
-        if kind.group(1) == "Service":
+        if re.fullmatch(r"IngressRoute\w*", kind.group(1)):  # Traefik CRDs route like an Ingress
+            for n, svc in list_names(doc, "services"):
+                if svc not in ("gateway", "spa"):
+                    c.add("R1-ingress", p, base + n, f"{kind.group(1)} service {svc}, only gateway and spa are allowed")
+        elif kind.group(1) == "Service":
             t = re.search(r"^  type:\s*(\w+)", doc, re.M)
             if t and t.group(1) in ("LoadBalancer", "NodePort"):
                 ln = base + doc[: t.start()].count("\n")
@@ -651,45 +758,21 @@ def no_new_service(c: Ctx):
     for p, doc, base in k8s_docs(c):
         kind = re.search(r"^kind:\s*(\w+)", doc, re.M)
         name = doc_name(doc)
-        if kind and kind.group(1) in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod") and name not in WORKLOADS:
+        if kind and kind.group(1) in ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod") and name not in WORKLOADS:
             c.add("NO-NEW-SERVICE", p, base, f"{kind.group(1)} {name} is not an allowed workload")
         elif kind and name in WORKLOADS:
-            # shortcut: list items found by indentation, no YAML parser; flow-style `containers: [...]` is missed.
-            ind = item = key = None
-            for n, line in enumerate(nocomment(x) for x in doc.splitlines()):
-                m = re.match(r"^(\s*)(?:initContainers|containers):\s*$", line)
-                if m:
-                    ind, item = len(m.group(1)), None
-                    continue
-                m = re.match(r"^(\s*)(- )?(.*)", line)
-                if ind is None or not line.strip():
-                    continue
-                if len(m.group(1)) < ind or (len(m.group(1)) == ind and not m.group(2)):
-                    ind = None
-                    continue
-                if m.group(2) and item is None:
-                    item = len(m.group(1))
-                if m.group(2) and len(m.group(1)) == item:
-                    key = item + 2  # column of the item's keys, whatever their order
-                elif len(m.group(1)) != key:
-                    continue
-                nm = re.match(r"name:\s*(\S+)", m.group(3))
-                if nm and nm.group(1) not in WORKLOADS[name]:
-                    c.add("NO-NEW-SERVICE", p, base + n, f"container {nm.group(1)} is not allowed in {name}")
+            for n, nm in list_names(doc):
+                if nm not in WORKLOADS[name]:
+                    c.add("NO-NEW-SERVICE", p, base + n, f"container {nm} is not allowed in {name}")
     for p, unit, base in k8s_units(c):  # a kustomize patch that adds a container
-        tgt = re.search(r"kind:\s*(?:Deployment|StatefulSet|DaemonSet)\s+name:\s*(\S+)", unit)
-        if p.name.startswith("kustomization") and tgt and re.search(r"containers(?:/-)?\s*$|^\s*containers:", unit, re.M | re.I):
-            text = "\n".join(nocomment(x) for x in unit.splitlines())
-            text = text[text.index("patch:"):]
-            # a container name is a `- name:` item under `containers:` or the `name:` under a JSON-patch `value:`; env, volume and metadata names are not
-            # shortcut: a strategic-merge item with `image` before `name` is missed.
-            names = re.findall(r"containers/[-\d]+\s*\n\s*value:\s*\n\s*name:\s*(\S+)", text)
-            for m in re.finditer(r"^(\s*)containers:\s*\n((?:\1[ \t]+.*\n?)*)", text, re.M):
-                first = re.match(r"\s*", m.group(2)).group(0).lstrip("\n")
-                names += re.findall(rf"^{first}- name:\s*(\S+)", m.group(2), re.M)
-            for n in names:
-                if n not in WORKLOADS.get(tgt.group(1), ()):
-                    c.add("NO-NEW-SERVICE", p, base, f"patch adds container {n} to {tgt.group(1)}")
+        if not p.name.startswith("kustomization"):
+            continue
+        body = patch_body(p, unit)
+        t = re.search(r"target:[ \t]*\n((?:[ \t]+.*\n?)*)", unit)
+        tname = doc_name(t.group(1) if t else body)
+        for nm in patch_containers(body):
+            if nm not in WORKLOADS.get(tname, ()):
+                c.add("NO-NEW-SERVICE", p, base, f"patch adds container {nm} to {tname}")
 
 
 def r5_no_video_on_bus(c: Ctx):
