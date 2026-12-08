@@ -250,23 +250,30 @@ def _yaml_of(o, ind=0):
     return pad + json.dumps(o) + "\n"
 
 
+def _json_docs(text: str):
+    """(document, parsed JSON or None) of each `---` part of a file, parsed when it starts with `{` or `[`."""
+    for doc in re.split(r"^---\s*$", text, flags=re.M):
+        try:
+            parsed = json.loads(doc) if doc.lstrip()[:1] in ("{", "[") else None
+        except ValueError:
+            parsed = None
+        yield doc, parsed
+
+
 def k8s_docs(c: Ctx, roots=("k8s", "deploy")):
     for p in c.files(*(f"{r}/**/*.{e}" for r in roots for e in ("yaml", "yml", "json"))):
         text = p.read_text()
-        try:  # a JSON manifest (any extension): each object is a document
-            parsed = json.loads(text)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, (dict, list)):
-            for obj in parsed if isinstance(parsed, list) else [parsed]:
-                if isinstance(obj, dict):
-                    yield from ((p, d, b) for d, b in expand_lists(_yaml_of(obj), 1))
-            continue
         pos = 0
-        for doc in re.split(r"^---\s*$", text, flags=re.M):
+        for doc, parsed in _json_docs(text):
             at = text.find(doc, pos)
-            yield from ((p, d, b) for d, b in expand_lists(doc, text[:at].count("\n") + 1))
+            line = text[:at].count("\n") + 1
             pos = at + len(doc)
+            if isinstance(parsed, (dict, list)):  # a JSON manifest (any extension): each object is a document
+                for obj in parsed if isinstance(parsed, list) else [parsed]:
+                    if isinstance(obj, dict):
+                        yield from ((p, d, b) for d, b in expand_lists(_yaml_of(obj), line))
+            else:
+                yield from ((p, d, b) for d, b in expand_lists(doc, line))
 
 
 def doc_name(doc: str):
@@ -311,14 +318,22 @@ def patch_inline(unit: str):
     return re.search(r"^[ \t]*(?:-[ \t]+)?(?:patch:|-)[ \t]*[|>][-+]?[ \t]*\n((?:[ \t]+.*(?:\n|$)|\n)*)", unit, re.M)
 
 
+def patch_file(p: Path, unit: str):
+    """The file named by `path:` or by a `- file.yaml` entry of a kustomize unit, if it exists."""
+    m = re.search(r"^[ \t-]*path:[ \t]*[\"']?([^/\s\"'][^\s\"']*)", unit, re.M) or re.match(r"[ \t]*-[ \t]+[\"']?([^\s\"'|>{\[#][^\s\"']*)", unit)
+    f = p.parent / m.group(1) if m else None
+    return f if f and f.is_file() else None
+
+
 def patch_body(p: Path, unit: str) -> str:
-    """The patch of a kustomize unit: the inline block, or the file named by `path:` or by a `- file.yaml` entry."""
+    """The patch of a kustomize unit: the inline block, or its file (a JSON object becomes YAML, like a manifest)."""
     m = patch_inline(unit)
     if m:
         return textwrap.dedent(m.group(1))
-    m = re.search(r"^[ \t-]*path:[ \t]*[\"']?([^/\s\"'][^\s\"']*)", unit, re.M) or re.match(r"[ \t]*-[ \t]+[\"']?([^\s\"'|>{\[#][^\s\"']*)", unit)
-    f = p.parent / m.group(1) if m else None
-    return f.read_text() if f and f.is_file() else ""
+    f = patch_file(p, unit)
+    if not f:
+        return ""
+    return "---\n".join(_yaml_of(o) if isinstance(o, dict) else d for d, o in _json_docs(f.read_text()))
 
 
 def list_names(text: str, keys: str = "initContainers|containers"):
@@ -423,10 +438,14 @@ def r1_ingress(c: Ctx):
                 for svc in [val.strip("\"' \n")] if path.endswith("/service/name") else [n for _, n in backend_names(v)]:
                     if svc not in ("gateway", "spa"):
                         c.add("R1-ingress", p, base, f"patch retargets an Ingress backend to {svc}, only gateway and spa are allowed")
+    kust = [(p, unit, base) for p, unit, base in k8s_units(c) if p.name.startswith("kustomization")]
+    patch_files = {patch_file(p, unit) for p, unit, _ in kust} - {None}  # judged with their target, below
     for p, unit, base in k8s_units(c):
-        if re.search(r"^kind:\s*[\x22']?Cluster\b", unit, re.M):  # kind-config.yaml maps host ports on purpose
+        if re.search(r"^kind:\s*[\x22']?Cluster\b", unit, re.M) or p in patch_files:  # kind-config.yaml maps host ports on purpose
             continue
-        name = doc_name(unit)
+        name = doc_name(unit)  # a kustomize entry names its target first
+        if p.name.startswith("kustomization") and not patch_inline(unit):
+            unit += "\n" + patch_body(p, unit)
         for i, line in enumerate(unit.splitlines()):
             m = re.search(r"\b(hostNetwork:\s*true|hostPort|NodePort|nodePort|LoadBalancer|externalIPs)\b", nocomment(line))
             if m and not (m.group(1) in ("hostPort", "LoadBalancer", "externalIPs") and name == "traefik"):

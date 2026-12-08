@@ -896,6 +896,32 @@ def test_legit_kustomize_patches(tmp_path, kind, name, body):
         assert check(tmp_path / rule, rule, {"deploy/kind/kustomization.yaml": patch}) == []
 
 
+TRAEFIK_JSON = '[\n  {"op": "replace", "path": "/spec/replicas", "value": 1},\n  {"op": "add", "path": "/spec/template/spec/containers/0/ports/0/hostPort", "value": 80}\n]\n'
+CATALOG_JSON = '{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "catalog"}, "spec": {"template": {"spec": {"containers": [{"name": "catalog", "resources": {"limits": {"memory": "256Mi"}}}]}}}}\n'
+FILE_PATCH = KUST.format(kind="Deployment", name="traefik", body="").replace("    patch: |-\n", "    path: t.{}\n")
+
+
+@pytest.mark.parametrize("files", [
+    {"deploy/kind/kustomization.yaml": FILE_PATCH.format("json"), "deploy/kind/t.json": TRAEFIK_JSON},
+    {"deploy/kind/kustomization.yaml": FILE_PATCH.format("yaml"), "deploy/kind/t.yaml": "- op: add\n  path: /spec/template/spec/containers/0/ports/0/hostPort\n  value: 80\n"},
+    {"deploy/kind/kustomization.yaml": "patches:\n  - path: c.json\n", "deploy/kind/c.json": CATALOG_JSON},
+])
+def test_legit_json_patch_files(tmp_path, files):
+    for rule in ("NO-NEW-SERVICE", "R1-ingress"):
+        assert check(tmp_path / rule, rule, files) == []
+
+
+def test_hostport_patch_file_is_for_traefik_only(tmp_path):
+    files = {"deploy/kind/kustomization.yaml": FILE_PATCH.format("json").replace("traefik", "media"), "deploy/kind/t.json": TRAEFIK_JSON}
+    assert check(tmp_path, "R1-ingress", files)
+
+
+def test_json_document_after_a_yaml_one(tmp_path):
+    two = "kind: ConfigMap\nmetadata:\n  name: c\n---\n" + CATALOG_JSON.replace("catalog", "recommender")
+    assert check(tmp_path / "bad", "NO-NEW-SERVICE", {"k8s/apps/r.yaml": two})
+    assert check(tmp_path / "ok", "NO-NEW-SERVICE", {"k8s/apps/r.yaml": two.replace("recommender", "catalog")}) == []
+
+
 def test_legit_k8s_scale_and_overlay_extras(tmp_path):
     hpa = "apiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: catalog\nspec:\n  scaleTargetRef:\n    kind: Deployment\n    name: catalog\n  minReplicas: 2\n  maxReplicas: 4\n---\napiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: catalog\nspec:\n  minAvailable: 1\n  selector:\n    matchLabels:\n      app: catalog\n"
     extras = "resources:\n  - ../../k8s\nimages:\n  - name: stream321/catalog\n    newTag: kind\nreplicas:\n  - name: catalog\n    count: 1\nconfigMapGenerator:\n  - name: kind-extra\n    literals:\n      - LOG_LEVEL=debug\n"
