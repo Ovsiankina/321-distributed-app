@@ -41,14 +41,14 @@ def test_metrics_counts_a_request(client):
 
 
 def test_route_label_is_the_route_template_not_the_path(client):
-    assert client.get("/api/stream/intro").status_code == 404
-    assert client.get("/api/stream/outro").status_code == 404
+    assert client.get("/api/stream/intro/master.m3u8").status_code == 404
+    assert client.get("/api/stream/outro/master.m3u8").status_code == 404
 
     assert (
         _sample(
             client,
             "http_requests_total",
-            route="/api/stream/{video_id}",
+            route="/api/stream/{video_id}/master.m3u8",
             method="GET",
             status="404",
         )
@@ -74,7 +74,7 @@ def test_health_and_metrics_are_not_logged(client):
 
     assert not access_log.filter(_access_log_record("/health"))
     assert not access_log.filter(_access_log_record("/metrics"))
-    assert access_log.filter(_access_log_record("/api/stream/intro"))
+    assert access_log.filter(_access_log_record("/api/stream/intro/master.m3u8"))
 
 
 class FakeMessage:
