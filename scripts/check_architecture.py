@@ -27,7 +27,7 @@ WORKLOADS = {
 }
 QUEUE_PREFIX = {"auth": "auth.", "catalog": "catalog.", "upload": "media."}
 APP_DIRS = ("services/*/app/**/*.py",)
-DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "grafana", "cloudflare", "valkey", r"stream321\.logs", "memcached?", "pymemcache")
+DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "grafana", "cloudflare", "valkey", r"stream321\.logs", "memcached?", "pymemcache", "async[-_]lru", "aiocache")
 ROUTING_KEYS = {"video.uploaded", "video.published", "video.removed", "video.rejected"}
 EXCHANGE = "stream321.events"
 
@@ -990,10 +990,11 @@ def contract_openapi(c: Ctx):
 
 
 def po_no_dropped_tech(c: Ctx):
-    word = re.compile(r"\b(" + "|".join(DROPPED) + r")\b", re.I)
+    # `_` and `/` end a word: REDIS_URL and redis://host are the dropped tech, `aioredis` is a module name (see `sub`)
+    word = re.compile(r"(?<![A-Za-z0-9])(" + "|".join(DROPPED) + r")(?![A-Za-z0-9])", re.I)
     sub = re.compile("(" + "|".join(DROPPED) + ")", re.I)  # `aioredis`, `redis-py`: substring of a package or module name
-    names = ("requirements*.txt", "package.json", "Dockerfile*", "docker-compose*.yml")
-    for p in c.files(*(f"**/{n}" for n in names), "k8s/**/*.yaml", "deploy/**/*.yaml"):
+    names = ("requirements*.txt", "package.json", "pyproject.toml", "Dockerfile*", "docker-compose*.y*ml", "compose*.y*ml")
+    for p in c.files(*(f"**/{n}" for n in names), "k8s/**/*.y*ml", "deploy/**/*.y*ml"):
         if {"scripts", "docs"} & set(p.relative_to(c.root).parts):
             continue
         for i, line in c.lines(p):
@@ -1006,20 +1007,29 @@ def po_no_dropped_tech(c: Ctx):
         for ln, mod in imported_modules(tree) if tree else ():
             if sub.search(mod):
                 c.add("PO-no-dropped-tech", p, ln, f"imports dropped tech {mod}")
+        docs = {id(b[0].value) for b in ast.walk(tree) if isinstance(b, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                for b in [b.body] if b and isinstance(b[0], ast.Expr)} if tree else set()  # a docstring may name what was dropped
         for n in strings(tree) if tree else ():
-            if "stream321.logs" in n.value:
-                c.add("PO-no-dropped-tech", p, n.lineno, "dropped stream321.logs exchange")
+            m = word.search(n.value)
+            if m and id(n) not in docs:
+                c.add("PO-no-dropped-tech", p, n.lineno, f"dropped tech {m.group(1).lower()} in a string")
+        for n in ast.walk(tree) if tree else ():  # settings fields and variables: redis_url, REDIS_URL
+            m = word.search(getattr(n, "id", None) or getattr(n, "attr", None) or getattr(n, "arg", None) or "")
+            if m:
+                c.add("PO-no-dropped-tech", p, n.lineno, f"dropped tech {m.group(1).lower()} as a name")
     for p in c.files("services/gateway/app/**/*.py", skip_tests=True):  # no Gateway cache (Redis was dropped)
         tree = c.py_ast(p)
         for n in ast.walk(tree) if tree else ():
             hit = None
-            if isinstance(n, ast.Name) and n.id == "lru_cache":
-                hit = "lru_cache"
+            if isinstance(n, ast.Name) and n.id in ("lru_cache", "alru_cache"):
+                hit = n.id
+            elif isinstance(n, ast.Attribute) and n.attr == "alru_cache":
+                hit = n.attr
             elif isinstance(n, ast.Attribute) and n.attr in ("lru_cache", "cache") and isinstance(n.value, ast.Name) and n.value.id == "functools":
                 hit = f"functools.{n.attr}"
             elif isinstance(n, (ast.Import, ast.ImportFrom)):
                 hit = next((m for _, m in imported_modules(ast.Module([n], []))
-                           if m.split(".")[0] == "cachetools" or m in ("functools.lru_cache", "functools.cache")), None)
+                           if m.split(".")[0] in ("cachetools", "async_lru", "aiocache") or m in ("functools.lru_cache", "functools.cache")), None)
             elif isinstance(n, (ast.Assign, ast.AnnAssign)):
                 tg = n.targets if isinstance(n, ast.Assign) else [n.target]
                 hit = next((t.id for t in tg if isinstance(t, ast.Name) and re.match(r"(?i)_*cache(?!_?control)", t.id)), None)
@@ -1043,10 +1053,13 @@ def po_no_dropped_tech(c: Ctx):
         dicts = {ast.unparse(t) for n in ast.walk(tree or ast.Module([], [])) if isinstance(n, (ast.Assign, ast.AnnAssign)) and empty(n.value)
                  for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, (ast.Name, ast.Attribute))}
         writes, reads = {}, {}
+        shared_mod = {t.id for n in (tree.body if tree else ()) if isinstance(n, (ast.Assign, ast.AnnAssign)) and empty(n.value)
+                      for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
         # a gauge (`d[k] += 1`, a number) or a registry of upstream URLs is not a cache: only a stored body/result is
         plain = {id(t) for n in ast.walk(tree or ast.Module([], [])) if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None
                  for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Subscript)
                  and (isinstance(n, ast.AugAssign) or isinstance(n.value, (ast.Constant, ast.BinOp))
+                      or isinstance(n.value, ast.Call) and re.search(r"(?i)(client|session|lock|semaphore|queue|pool|limiter)$", getattr(n.value.func, "attr", "") or getattr(n.value.func, "id", ""))  # a registry of connections
                       or isinstance(n.value, (ast.Name, ast.Attribute)) and re.search(r"(?i)url|uri|host|addr|endpoint|upstream|base", ast.unparse(n.value)))}
         for fn in ast.walk(tree) if tree else ():
             for n in ast.walk(fn) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) else ():
@@ -1056,8 +1069,11 @@ def po_no_dropped_tech(c: Ctx):
                     (writes if isinstance(n.ctx, ast.Store) else reads).setdefault(ast.unparse(n.value), {}).setdefault(fn, n.lineno)
                 elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "pop"):
                     reads.setdefault(ast.unparse(n.func.value), {}).setdefault(fn, n.lineno)
+                elif isinstance(n, ast.Compare) and isinstance(n.ops[0], (ast.In, ast.NotIn)):  # `if key not in d`
+                    reads.setdefault(ast.unparse(n.comparators[0]), {}).setdefault(fn, n.lineno)
         for d, w in writes.items():
-            if (d in dicts or ".state." in d) and any(f != g for f in w for g in reads.get(d, ())):
+            # a module-level dict (or app.state) checked and filled by ONE function is a memo; elsewhere two functions are needed
+            if (d in dicts or ".state." in d) and any(f != g or d in shared_mod for f in w for g in reads.get(d, ())):
                 c.add("PO-no-dropped-tech", p, min(w.values()), f"gateway cache ({d} is filled and read back), caching was dropped")
 
 
@@ -1158,15 +1174,19 @@ def r5_no_video_on_bus(c: Ctx):
     blob, filey = {"bytes", "binary", "raw", "content", "data", "blob", "base64", "b64"}, {"video", "mp4", "file"}
     summary = {"hexdigest", "digest", "len", "sha256", "sha1", "md5"}  # a hash or a size of the file is not the file
 
-    def reads_file(v):
+    def reads_file(v, tainted=(), handles=()):
         stack = [v]
         while stack:
             n = stack.pop()
+            if isinstance(n, ast.Name) and n.id in tainted:
+                return True
             if isinstance(n, ast.Call):
                 f = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
                 if f in summary:
                     continue
-                if f in ("read_bytes", "read", "b64encode", "open"):
+                # `.read()` counts on an opened file only: a subprocess or popen output is not the video
+                if f in ("read_bytes", "b64encode", "open") or f == "read" and (
+                        isinstance(n.func.value, ast.Name) and n.func.value.id in handles or re.search(r"\bopen\(", ast.unparse(n.func.value))):
                     return True
             stack.extend(ast.iter_child_nodes(n))
         return False
@@ -1176,7 +1196,7 @@ def r5_no_video_on_bus(c: Ctx):
             e = e.value
         return e.id if isinstance(e, ast.Name) else None
 
-    def bad(key, value, in_publish, flows):
+    def bad(key, value, in_publish, flows, reads_file=reads_file):
         key, words = str(key), set(re.split(r"[^a-z0-9]+", str(key).lower()))
         if key.startswith((".", "thumbnail_")) or "/" in key:  # a MIME map or a thumbnail is not a video payload
             return False
@@ -1190,29 +1210,45 @@ def r5_no_video_on_bus(c: Ctx):
         tree = c.py_ast(p)
         if not tree:
             continue
+        handles, tainted = set(), set()  # `with open(..) as fh`, `fh = open(..)`; names that hold file content (any scope)
+        for n in ast.walk(tree):
+            for t, v in [(i.optional_vars, i.context_expr) for i in getattr(n, "items", [])] + (
+                    [(t, n.value) for t in n.targets] if isinstance(n, ast.Assign) else []):
+                if isinstance(t, ast.Name) and re.search(r"\bopen\(", ast.unparse(v)):
+                    handles.add(t.id)
+        while True:
+            more = {t.id for n in ast.walk(tree) if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None
+                    and reads_file(n.value, tainted, handles) for t in (n.targets if isinstance(n, ast.Assign) else [n.target])
+                    if isinstance(t, ast.Name)} - tainted
+            if not more:
+                break
+            tainted |= more
+        file_of = lambda v: reads_file(v, tainted, handles)
         pubs = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and re.search(r"publish|Message", ast.unparse(n.func))]
         in_publish = {x for n in pubs for x in ast.walk(n)}
         sent = {x.id for n in pubs for x in ast.walk(n) if isinstance(x, ast.Name)}  # names that reach a publish call
         flowing = set(in_publish)
         for n in ast.walk(tree):
-            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and any(
-                    root(t) in sent for t in (n.targets if isinstance(n, ast.Assign) else [n.target])):
+            if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None and any(
+                    root(t) in sent for t in (n.targets if isinstance(n, ast.Assign) else [n.target])):  # `x = {..}`, `x |= {..}`
                 flowing |= set(ast.walk(n.value))
                 if isinstance(n, ast.Assign):
                     flowing.add(n)
-            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "update" and root(n.func.value) in sent:
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("update", "setdefault") and root(n.func.value) in sent:
                 flowing |= set(ast.walk(n))
         for n in ast.walk(tree):
             pairs = [(k.value, v, k.lineno) for k, v in zip(getattr(n, "keys", []), getattr(n, "values", [])) if isinstance(k, ast.Constant)]
             if isinstance(n, ast.Call) and (n in flowing or "publish" in ast.unparse(n.func)):
                 pairs += [(k.arg, k.value, n.lineno) for k in n.keywords if k.arg]
+                if isinstance(n.func, ast.Attribute) and n.func.attr == "setdefault" and len(n.args) == 2 and isinstance(n.args[0], ast.Constant):
+                    pairs.append((n.args[0].value, n.args[1], n.lineno))
                 if "Message" in ast.unparse(n.func):  # the AMQP body itself
                     pairs += [("body", a, n.lineno) for a in n.args[:1]]
             if isinstance(n, ast.Assign) and n in flowing and isinstance(n.targets[0], ast.Subscript):
                 k = n.targets[0].slice
                 pairs.append((k.value if isinstance(k, ast.Constant) else ast.unparse(k), n.value, n.lineno))
             for key, value, ln in pairs:
-                if bad(key, value, n in in_publish, n in flowing):
+                if bad(key, value, n in in_publish, n in flowing, file_of):
                     c.add("R5-no-video-on-bus", p, ln, f"{key!r} key: video files must not travel on the bus")
 
 
