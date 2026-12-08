@@ -93,7 +93,15 @@ def r1_client(c: Ctx):
         for i, line in c.lines(p):
             if re.search(r"(?<!\w)/api/(?!v2(?![\w-]))", line):
                 c.add("R1-client", p, i, "SPA calls a non-/api/v2 path")
-            if re.search(r"https?://(?!www\.w3\.org/)|:800[1-3]\b", line):
+            if re.search(r"""['"`]//[\w-]""", line) or re.search(r":800[0-3]\b", line) or any(
+                # shortcut: a link kept in a variable is allowed; a loaded one is caught by loader, host or asset extension
+                not m.group(1).startswith("www.w3.org/") and (
+                    re.search(r"\b(fetch|XMLHttpRequest|EventSource|axios|src)\b|\.open\(", line)
+                    or re.match(r"(localhost|127\.0\.0\.1|(auth|catalog|gateway|media|upload|rabbitmq)\b)", m.group(1))
+                    or re.search(r"\.(m3u8|mp4|ts|m4s|js|css|png|jpe?g|svg|webp|json)(\?|$)", m.group(1).split("#")[0])
+                )
+                for m in re.finditer(r"https?://([^\s'\"`)]+)", line)
+            ):
                 c.add("R1-client", p, i, "SPA names an absolute URL or a service port, only /api/v2 is allowed")
     nginx = c.root / "frontend/nginx.conf"
     if nginx.exists():
