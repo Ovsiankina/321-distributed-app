@@ -62,7 +62,7 @@ La v2 est l'API de l'architecture cible ([`ARCHITECTURE.md`](ARCHITECTURE.md)).
 | GET | `/api/v2/catalog/videos/{video_id}/thumbnail` | Catalog, `/api/catalog/videos/{video_id}/thumbnail` | non | 200, 404, 502 | 2 |
 | GET, HEAD | `/api/v2/stream/{video_id}/master.m3u8` | Média, `/api/stream/{video_id}/master.m3u8` | non | 200, 404, 502 | 20 |
 | GET, HEAD | `/api/v2/stream/{video_id}/{quality}/{file}` | Média, `/api/stream/{video_id}/{quality}/{file}` | non | 200, 404, 502 | 20 |
-| POST | `/api/v2/upload/videos` | Média, `/api/upload/videos` | oui, compte créateur | 202, 401, 403, 413, 415, 422, 502, 503 | 5, 9 |
+| POST | `/api/v2/upload/videos` | Média, `/api/upload/videos` | oui, compte créateur | 202, 400, 401, 403, 413, 415, 422, 502, 503 | 5, 9 |
 
 Hors de ces chemins, sous `/api/v2` : `404 Route inconnue`.
 
@@ -102,6 +102,7 @@ Erreurs propres à la v2 :
 | Code | `detail` | Cas |
 |------|----------|-----|
 | 401 | `Authentification requise` | JWT absent ou invalide sur une route « JWT requis ». Répondu par la Gateway. |
+| 400 | `Titre requis`, `Fichier requis` | Envoi avec un titre vide ou un fichier vide |
 | 403 | `Compte créateur requis` | Envoi avec un JWT sans `channel_id` |
 | 413 | `Fichier trop volumineux` | Envoi au-delà de la taille maximale |
 | 415 | `Format non pris en charge (MP4 seulement)` | Envoi d'un fichier qui n'est pas `video/mp4` |

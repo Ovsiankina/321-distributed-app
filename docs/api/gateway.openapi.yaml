@@ -493,6 +493,14 @@ paths:
               example:
                 video_id: 9b2f4c1ad0e84b6f8c3e5a7d1f2b3c4d
                 status: processing
+        "400":
+          description: Titre ou fichier vide
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorDetail"
+              example:
+                detail: Titre requis
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

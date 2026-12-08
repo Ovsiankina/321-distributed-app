@@ -47,7 +47,7 @@ async def upload_video(
 ):
     _user_id, channel_id = require_creator(request)
     if (file.content_type or "").lower() != "video/mp4":
-        raise HTTPException(status_code=415, detail="Type de média non supporté")
+        raise HTTPException(status_code=415, detail="Format non pris en charge (MP4 seulement)")
     if not title.strip():
         raise HTTPException(status_code=400, detail="Titre requis")
 
