@@ -821,6 +821,13 @@ def test_po_local_state_is_not_a_response_cache(tmp_path):
     assert check(tmp_path / "b", "PO-no-dropped-tech", {"services/gateway/app/x.py": breaker}) == []
     bad_and_good(tmp_path, "PO-no-dropped-tech", {"services/gateway/app/x.py": memo}, {"services/gateway/app/x.py": keys})
 
+def test_po_stored_calls_on_a_response_are_caches_but_gates_are_not(tmp_path):
+    memo = "_pages: dict = {}\n\n\ndef peek(key):\n    return _pages.get(key)\n\n\nasync def g(key, fetch):\n    value = await fetch()\n    _pages[key] = %s\n    return value\n"
+    gates = "import asyncio\n\n\nclass G:\n    def __init__(self):\n        self._gates = {}\n\n    def gate(self, k):\n        gate = self._gates.get(k)\n        if gate is None:\n            gate = asyncio.Semaphore(3)\n            self._gates[k] = gate\n        return gate\n"
+    for i, v in enumerate(("Entry(value, 30)", "bytes(value)")):
+        assert check(tmp_path / str(i), "PO-no-dropped-tech", {"services/gateway/app/x.py": memo % v})
+    assert check(tmp_path / "g", "PO-no-dropped-tech", {"services/gateway/app/x.py": gates}) == []
+
 
 def test_po_memcached_is_dropped(tmp_path):
     bad_and_good(
@@ -1109,6 +1116,22 @@ def test_r5_subprocess_output_is_not_the_video(tmp_path):
         'payload = {}\npayload["duration_seconds"] = float(os.popen(f"ffprobe {final}").read())\n'
         'out = subprocess.run(["ffprobe", str(final)], capture_output=True).stdout.read()\npayload["probe"] = out\n'
         'await publish_event("video.uploaded", payload)\n')}) == []
+
+@pytest.mark.parametrize("body", [
+    "def f(p):\n    fh = open(p, 'rb')\n    c = fh.read(65536)\n    payload['p'] = c.hex()\n",
+    "def f(p):\n    fh = open(p, 'rb')\n    while True:\n        c = fh.read(65536)\n        publish_event('x', {'part': c.hex()})\n",
+    "def f(p):\n    fh = open(p, 'rb')\n    h = fh.read(12)\n    payload['h'] = h.hex()\n",
+])
+def test_r5_big_or_raw_reads_are_content(tmp_path, body):
+    assert check(tmp_path, "R5-no-video-on-bus", {"services/upload/app/x.py": body + "publish_event('video.uploaded', payload)\n"})
+
+
+@pytest.mark.parametrize("body", [
+    "def _kind(h):\n    return 'mp4' if h[4:8] == b'ftyp' else 'x'\n\n\nasync def f(file):\n    c = await file.read(1024 * 1024)\n    payload['container'] = _kind(c)\n",
+    "async def f(file):\n    c = await file.read(1024 * 1024)\n    payload['brand'] = c[8:12].decode('ascii', 'replace')\n    payload['ok'] = c.startswith(b'x')\n",
+])
+def test_r5_classifying_a_chunk_is_metadata(tmp_path, body):
+    assert check(tmp_path, "R5-no-video-on-bus", {"services/upload/app/x.py": body + "publish_event('video.uploaded', payload)\n"}) == []
 
 
 def test_bus_video_dot_noun_is_not_an_event_type(tmp_path):
