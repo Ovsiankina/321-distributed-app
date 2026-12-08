@@ -17,6 +17,12 @@
 > abandonnés. Les journaux restent sur la sortie standard des pods ;
 > Prometheus est le seul outil de supervision. Toutes les décisions de
 > [Questions ouvertes](#questions-ouvertes) sont confirmées comme proposées.
+>
+> **Décision d'équipe, 8 décembre 2026 (issues #67, #68, #69).** La lecture est
+> en streaming adaptatif HLS, et Média réencode chaque vidéo à l'envoi en deux
+> qualités réelles, 360p et 720p. HLS et la conversion vidéo entrent dans le
+> périmètre, dans le Service Média seul : pas de nouveau service, pas de
+> nouveau message, pas de volume partagé.
 
 Documents liés :
 
@@ -73,7 +79,7 @@ dépendances (`pip`, `apt`) s'installent et la suite de tests passe dans
 
 Ne pas ajouter : un service orchestrateur de saga, un appel HTTP entre
 services « temporaire », un volume commun à deux services, une bibliothèque
-Python partagée entre services, un nouveau microservice, un outil d'observabilité appelé par le code d'un service
+Python partagée entre services, un nouveau microservice, un service ou une file de tâches pour la conversion vidéo, un outil d'observabilité appelé par le code d'un service
 (les services ne connaissent que le bus et `/metrics`). Chacun de ces ajouts
 demande d'abord une modification de ce fichier.
 
@@ -84,13 +90,13 @@ Neuf conteneurs (au sens C4) forment Stream321.
 | Conteneur | Rôle | Stack | Code | Port |
 |-----------|------|-------|------|------|
 | Application web | SPA : accueil, recherche, lecteur, connexion, favoris, envoi de vidéo | React, TypeScript, servie par nginx | `frontend/` | 80 |
-| API Gateway | Point d'entrée unique. Sert `/api/v2`, vérifie le JWT, route vers les services, transmet `Range`, diffuse les corps en flux. N'agrège pas de réponses, ne contient pas de logique métier. | Python 3.12, FastAPI, httpx, PyJWT | `services/gateway/` | 8000 |
+| API Gateway | Point d'entrée unique. Sert `/api/v2`, vérifie le JWT, route vers les services, diffuse les corps en flux. N'agrège pas de réponses, ne contient pas de logique métier. | Python 3.12, FastAPI, httpx, PyJWT | `services/gateway/` | 8000 |
 | Service Auth | Comptes, émission du JWT (Ed25519), favoris. Garde `video_refs`, sa copie locale des vidéos connues. | Python 3.12, FastAPI, SQLAlchemy, PyJWT, aio-pika | `services/auth/` | 8001 |
 | Base Auth | Tables `users`, `favorites`, `video_refs`, `processed_events` | MariaDB 11 | | 3306 |
 | Service Catalog | Métadonnées, recherche, miniatures servies depuis sa base. N'accède à aucun fichier vidéo. | Python 3.12, FastAPI, SQLAlchemy, aio-pika | `services/catalog/` | 8002 |
 | Base Catalog | Tables `videos` (miniature en colonne BLOB), `tags`, `processed_events` | MariaDB 11 | | 3306 |
-| Service Média | Reçoit les envois, écrit le MP4, crée la miniature (ffmpeg), sert la lecture avec `Range` (206). | Python 3.12, FastAPI, ffmpeg, aio-pika | `services/upload/` | 8003 |
-| Stockage vidéo | Fichiers `{video_id}.mp4`. Privé au Service Média. | Volume (PVC `media-videos`) | | |
+| Service Média | Reçoit les envois, crée la miniature, réencode la vidéo en HLS 360p et 720p (ffmpeg), publie `video.uploaded` une fois les fichiers écrits, sert les playlists et les segments. | Python 3.12, FastAPI, ffmpeg, aio-pika | `services/upload/` | 8003 |
+| Stockage vidéo | Un dossier HLS par vidéo, `{video_id}/`. Privé au Service Média. | Volume (PVC `media-videos`) | | |
 | Bus de messages | Le MOM : exchange topic `stream321.events`, une queue durable par service abonné | RabbitMQ 3 (AMQP 0-9-1) | | 5672 |
 
 Le **Service Média** est le squelette `services/upload` étendu. Il n'existe
@@ -106,14 +112,64 @@ sont décrits en [Déploiement](#déploiement) et en
 [Observabilité](#observabilité), et n'apparaissent que dans le diagramme de
 déploiement.
 
-Hors périmètre : services Subtitles et Recommendation, HLS, conversion vidéo.
-Ne pas les créer.
+Hors périmètre : services Subtitles et Recommendation, DASH, CDN. Ne pas les
+créer. La conversion vidéo n'est pas un service : c'est le travail de ffmpeg
+dans le Service Média, décrit en [Streaming adaptatif](#streaming-adaptatif-hls).
+
+## Streaming adaptatif (HLS)
+
+Le Service Média réencode la vidéo envoyée et la sert en HLS. Aucun autre
+service ne touche aux fichiers (R4), et aucune vidéo ne passe par le bus (R5).
+
+**Au dépôt.** Média écrit la source dans `{video_id}.upload`, mesure la durée et
+la hauteur, extrait la miniature, répond `202`, puis, en tâche de fond :
+
+1. produit les qualités de l'échelle : `360p` toujours (même pour une source
+   plus petite), `720p` seulement si la hauteur de la source est d'au moins
+   720 ; H.264 et AAC, segments d'environ 6 s, images clés alignées entre les
+   qualités ;
+2. écrit le résultat dans `{video_id}.hls.part/`, puis le renomme en
+   `{video_id}/` : personne ne lit un dossier à moitié écrit ;
+3. supprime la source : c'est la compression ;
+4. publie `video.uploaded`, dont `qualities` liste les qualités réellement
+   produites.
+
+Une panne de ffmpeg supprime la source et le dossier partiel, et ne publie
+rien : la vidéo n'apparaît jamais au catalogue.
+
+**Fichiers** (dossier `{video_id}/` du Stockage vidéo) :
+
+```text
+master.m3u8          playlist maître : une entrée par qualité
+360p/index.m3u8      playlist de la qualité
+360p/seg_000.ts      segments, numérotés
+720p/...             présent seulement si la source fait au moins 720 de haut
+```
+
+**Lecture.** La SPA charge `master.m3u8` avec hls.js (Chrome et Firefox ne
+lisent pas HLS en natif ; Safari le lit sans bibliothèque). Le lecteur propose
+« Auto » (le débit choisit la qualité) et les qualités de `qualities`.
+Les routes sont publiques, sans JWT :
+
+| Route (Gateway) | Réponse |
+|-----------------|---------|
+| `GET`, `HEAD /api/v2/stream/{video_id}/master.m3u8` | playlist maître, `application/vnd.apple.mpegurl` |
+| `GET`, `HEAD /api/v2/stream/{video_id}/{quality}/{file}` | `index.m3u8` (`application/vnd.apple.mpegurl`) ou `seg_NNN.ts` (`video/mp2t`) |
+
+Média valide chaque segment du chemin (identifiant de vidéo, qualité `360p` ou
+`720p`, nom de fichier `index.m3u8` ou `seg_NNN.ts`) avant de construire un
+chemin de fichier. Tout le reste répond `404`. L'ancienne route progressive
+`/api/v2/stream/{video_id}?quality=` est supprimée.
+
+**Vidéos du jeu de démonstration.** `python -m app.announce` réencode d'abord
+les MP4 déjà présents dans le volume de la même façon, puis annonce chaque
+dossier HLS.
 
 ## Communication
 
 | Chemin | Nature | Protocole |
 |--------|--------|-----------|
-| Navigateur → Gateway → service | synchrone | JSON sur HTTP ; multipart pour l'envoi, `Range` pour la lecture |
+| Navigateur → Gateway → service | synchrone | JSON sur HTTP ; multipart pour l'envoi, HLS (playlists et segments) pour la lecture |
 | Service → son propre stockage | synchrone, local | SQL (PyMySQL) ou système de fichiers |
 | Service → bus → service | asynchrone | AMQP, messages JSON |
 | Prometheus → `/metrics` des pods, de Traefik et de RabbitMQ | synchrone, plateforme | HTTP, à intervalle fixe |
@@ -124,7 +180,7 @@ Ne pas les créer.
 |------------|---------|----------------------------|
 | `/api/v2/auth/*` | Auth | sur `me` et `favorites` |
 | `/api/v2/catalog/*` | Catalog | non |
-| `/api/v2/stream/{video_id}` | Média | non |
+| `/api/v2/stream/{video_id}/master.m3u8` et `/api/v2/stream/{video_id}/{quality}/{file}` | Média | non |
 | `/api/v2/upload/videos` | Média | oui, compte créateur |
 
 Le contrat complet (méthodes, codes, schémas, en-têtes) est dans
@@ -136,7 +192,7 @@ Le contrat complet (méthodes, codes, schémas, en-têtes) est dans
 
 | Message (clé de routage) | Publisher | Queue | Subscriber | Effet |
 |--------------------------|-----------|-------|------------|-------|
-| `video.uploaded` | Média | `catalog.video-uploaded` | Catalog | crée la vidéo et range sa miniature |
+| `video.uploaded` | Média | `catalog.video-uploaded` | Catalog | crée la vidéo, range sa miniature et ses qualités ; publié une fois les fichiers HLS écrits |
 | `video.published` | Catalog | `auth.video-events` | Auth | met à jour `video_refs` |
 | `video.removed` | Catalog | `auth.video-events` | Auth | retire la vidéo de `video_refs` et des favoris |
 | `video.rejected` | Catalog | `media.video-rejected` | Média | supprime le fichier (compensation) |
@@ -162,14 +218,16 @@ une saga par chorégraphie (cours 06, p.13 à 18) : chaque service fait sa
 transaction locale, puis publie un événement. **Il n'y a pas de service
 orchestrateur.**
 
-1. Média écrit le fichier, crée la miniature, publie `video.uploaded`, répond
-   `202 Accepted`.
+1. Média écrit la source, crée la miniature, répond `202 Accepted`, puis
+   réencode en HLS en tâche de fond et publie `video.uploaded` (voir
+   [Streaming adaptatif](#streaming-adaptatif-hls)).
 2. Catalog crée la vidéo et sa miniature dans sa base, publie
    `video.published`.
 3. Auth ajoute la vidéo à `video_refs` : elle peut être mise en favori.
 
-Échec à l'étape 2 (métadonnées, durée ou miniature invalides) : Catalog
-publie `video.rejected`, Média supprime le fichier.
+Échec à l'étape 1 (ffmpeg échoue) : Média supprime ses fichiers et ne publie
+rien. Échec à l'étape 2 (métadonnées, durée ou miniature invalides) : Catalog
+publie `video.rejected`, Média supprime le dossier HLS.
 
 ## Données
 
@@ -177,7 +235,7 @@ publie `video.rejected`, Média supprime le fichier.
 |----------|-------------------------------|---------|
 | Base Auth | Service Auth | comptes, favoris, `video_refs` |
 | Base Catalog | Service Catalog | vidéos, miniatures, tags |
-| Stockage vidéo | Service Média | fichiers MP4 |
+| Stockage vidéo | Service Média | dossiers HLS (playlists et segments) |
 | Queues RabbitMQ | le service abonné à la queue | messages en attente |
 
 - **Source de vérité.** Le Catalog pour les métadonnées d'une vidéo, Média
@@ -187,8 +245,10 @@ publie `video.rejected`, Média supprime le fichier.
   ne suppose un ordre global des messages entre services.
 - **Le Catalog ne lit aucun fichier.** La miniature lui arrive dans
   `video.uploaded` ; il la range dans sa base et la sert lui-même.
-- **Média ne demande rien au Catalog** pour servir une vidéo : le nom du
-  fichier est fixé par convention, `{video_id}.mp4`.
+- **Média ne demande rien au Catalog** pour servir une vidéo : l'emplacement
+  des fichiers est fixé par convention, `{video_id}/`. Les qualités qu'il
+  annonce sont celles qu'il a produites ; le Catalog les range et la SPA ne
+  propose que celles-là.
 - **Identité.** Le JWT est signé par Auth (clé privée Ed25519, algorithme
   `EdDSA`) et vérifié par la Gateway (clé publique). Les services font
   confiance aux en-têtes `X-User-Id` et `X-Channel-Id` parce qu'aucun service
@@ -257,41 +317,55 @@ restent sur la sortie standard des pods (`kubectl logs`).
 ## État actuel et cible
 
 Le code atteint la cible réduite par le PO (branche `feature/final-stretch`,
-2026-12-08), vérifiée sur un cluster kind.
+2026-12-08), vérifiée sur un cluster kind, **sauf le streaming adaptatif** :
+la lecture sert encore un MP4 par `Range` et le sélecteur de qualité ne change
+rien. L'écart est décrit en
+[Streaming adaptatif](#streaming-adaptatif-hls) ; il se comble par les étapes
+19 à 22 de la migration.
 
-- **API Gateway** : sert la v2 seule (la v1 est retirée), avec JWT et `Range`.
+- **API Gateway** : sert la v2 seule (la v1 est retirée), avec JWT.
 - **Service Auth** : favoris, `video_refs` et abonnement au bus (`auth.video-events`).
 - **Service Catalog** : consomme `video.uploaded`, publie `video.published`,
   `video.removed` et `video.rejected`, miniatures dans sa base.
-- **Service Média** (`services/upload`) : envoi (202), miniature, lecture (206)
-  et consommation de `video.rejected`.
+- **Service Média** (`services/upload`) : envoi (202), miniature, lecture et
+  consommation de `video.rejected`. Il sert encore un seul MP4 par vidéo
+  (`Range`, 206) ; le passage à HLS est l'objet des étapes 19 à 22 de la
+  migration.
 - **Bus** : RabbitMQ en place. **Kubernetes** : manifestes derrière Traefik,
   avec Prometheus.
 - **Application web** : appelle uniquement la v2.
 
-Aucun écart connu aux règles. Les anciens écarts (proxy Vite vers le Catalog,
+Aucun écart connu aux règles R1 à R9. Les anciens écarts (proxy Vite vers le Catalog,
 lecture des fichiers par le Catalog, appel de l'envoi au Catalog) sont corrigés ;
 `scripts/check_architecture.py` détecte leur retour sous leur forme connue
 (tests de mutation) ; il ne remplace pas la revue.
 
 L'ordre des travaux est le
-[plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration) : dix-huit
-étapes (les étapes 15 et 16 sont abandonnées), chacune livrable seule.
+[plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration) : vingt-deux
+étapes (les étapes 15 et 16 sont abandonnées), chacune livrable seule, sauf les
+étapes 19 à 22 qui se livrent ensemble.
 
 ## Limites acceptées
 
 La cible n'est volontairement pas parfaite. Ces points sont connus et ne sont
 pas à « corriger » sans décision d'équipe :
 
-- Média cumule envoi et lecture : les deux passent à l'échelle ensemble.
+- Média cumule envoi, réencodage et lecture : les trois passent à l'échelle
+  ensemble. ffmpeg occupe le processeur du pod ; un réplica ne réencode qu'une
+  vidéo à la fois.
 - Bases, Broker et Prometheus en une seule instance :
   pas de haute disponibilité.
 - La miniature voyage dans le message (JPEG réduit, 256 ko au plus).
 - Volume ReadWriteMany entre les réplicas de Média, plutôt qu'un stockage
   objet.
 - Le fichier d'une vidéo retirée du catalogue reste dans le Stockage vidéo.
-- Pas de journaux centralisés, pas de traces distribuées, pas d'alertes, pas de NetworkPolicy, pas de
-  conversion vidéo.
+- Le réencodage tourne dans le processus de Média, sans file de tâches : si le
+  pod s'arrête pendant le traitement, la vidéo n'est jamais annoncée et le
+  créateur doit la renvoyer. Il n'existe pas de route d'état.
+- La source est supprimée après le réencodage : on ne peut plus produire une
+  autre qualité sans nouvel envoi. L'échelle se limite à 360p et 720p ; pas de
+  1080p, pas de DASH, pas de CDN.
+- Pas de journaux centralisés, pas de traces distribuées, pas d'alertes, pas de NetworkPolicy.
 
 Liste complète et justifications :
 [`MIGRATION_V2.md`, section 9](architecture/MIGRATION_V2.md#9-limites-acceptées-et-hors-périmètre).
@@ -307,7 +381,7 @@ sont confirmées par le PO (8 décembre 2026). Les principales :
 |-------|----------|-------|
 | Source du `channel_id` d'un créateur | claim `channel_id` du JWT, transmis en `X-Channel-Id` (confirmé) | 3, 4 |
 | Contenu de `GET /api/v2/auth/favorites` | `videos` réduit à `id`, `title`, `channel_id` (confirmé) | 11 |
-| Formulaire d'envoi | multipart `file`, `title`, `description`, `tags` ; MP4 seulement (confirmé) | 9 |
+| Formulaire d'envoi | multipart `file`, `title`, `description`, `tags` ; MP4 seulement en entrée (confirmé) | 9 |
 | Nom du dossier du Service Média | garder `services/upload` (confirmé) | 6 |
 | Bibliothèque de métriques | `prometheus-client`, compteurs et durées par route et par code (confirmé) | 17 |
 

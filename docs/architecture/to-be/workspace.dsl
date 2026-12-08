@@ -16,8 +16,9 @@
 // qu'à la passerelle (qui les appelle), à leur propre stockage et au bus.
 // Chaque stockage a un seul service propriétaire (une base par microservice) :
 // Base Auth -> Auth, Base Catalog -> Catalog, Stockage vidéo -> Média.
-// Mise en ligne = SAGA par chorégraphie : Média publie video.uploaded, Catalog
-// publie video.published (ou video.rejected, et Média supprime le fichier).
+// Mise en ligne = SAGA par chorégraphie : Média réencode la vidéo en HLS puis
+// publie video.uploaded, Catalog publie video.published (ou video.rejected, et
+// Média supprime le dossier HLS).
 //
 // Pas de cache ni de journaux centralisés (décision du PO, 8 décembre 2026) :
 // les journaux restent sur la sortie standard des pods.
@@ -51,14 +52,14 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
 
         stream321 = softwareSystem "Stream321" "Plateforme de streaming vidéo : catalogue, lecture, favoris et mise en ligne de vidéos." {
             spa = container "Application web" "SPA : accueil, recherche, lecteur, connexion, favoris, upload. N'appelle que /api/v2." "React, TypeScript, servie par nginx" "WebApp"
-            gateway = container "API Gateway" "Point d'entrée unique : route /api/v2 vers Auth, Catalog et Média (JWT validé, Range relayé)." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway"
+            gateway = container "API Gateway" "Point d'entrée unique : route /api/v2 vers Auth, Catalog et Média (JWT validé, corps relayés en flux)." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway"
             auth = container "Service Auth" "Comptes, émission des JWT (Ed25519), favoris ; garde une copie locale des vidéos connues." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Service,Evenements"
             authDb = container "Base Auth" "Tables users, favorites et video_refs (copie alimentée par les événements)." "MariaDB 11" "Database"
             catalog = container "Service Catalog" "Métadonnées, recherche et miniatures (stockées en base) ; valide les vidéos annoncées par le bus." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Service,Evenements"
             catalogDb = container "Base Catalog" "Tables videos (dont miniatures) et tags." "MariaDB 11" "Database"
-            media = container "Service Média" "Reçoit les vidéos (202), crée la miniature, publie video.uploaded ; sert les MP4 par plages (206)." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Service,Evenements"
+            media = container "Service Média" "Reçoit les vidéos (202), crée la miniature, réencode en HLS 360p et 720p, puis publie video.uploaded ; sert playlists et segments HLS." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Service,Evenements"
             broker = container "Bus de messages" "MOM : exchange stream321.events, une file durable par abonné." "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Nouveau,Evenements"
-            videoStore = container "Stockage vidéo" "Fichiers MP4, privés au Service Média (partagés seulement entre ses réplicas)." "Volume privé (PVC)" "Storage"
+            videoStore = container "Stockage vidéo" "Dossiers HLS (playlists et segments), privés au Service Média (partagés seulement entre ses réplicas)." "Volume privé (PVC)" "Storage"
         }
 
         // Personnes -> SPA
@@ -72,12 +73,12 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
         // Passerelle -> services (requêtes synchrones)
         gateway -> auth "Route /api/v2/auth (comptes, favoris)" "JSON/HTTP"
         gateway -> catalog "Route /api/v2/catalog (lecture publique)" "JSON/HTTP"
-        gateway -> media "Route /api/v2/upload/videos (JWT requis) et /api/v2/stream/{id} (Range relayé)" "HTTP (multipart, Range 206)"
+        gateway -> media "Route /api/v2/upload/videos (JWT requis) et /api/v2/stream/{id}/... (playlists et segments HLS)" "HTTP (multipart, HLS)"
 
         // Services -> leur propre stockage (un seul service propriétaire par stockage)
         auth -> authDb "Lit et écrit comptes, favoris et video_refs" "SQL (PyMySQL)"
         catalog -> catalogDb "Lit et écrit vidéos, miniatures et tags" "SQL (PyMySQL)"
-        media -> videoStore "Écrit et lit les MP4" "Système de fichiers"
+        media -> videoStore "Écrit et lit les fichiers HLS" "Système de fichiers"
 
         // Services -> bus de messages (asynchrone, publication/abonnement)
         media -> broker "Publie video.uploaded ; consomme video.rejected" "AMQP" "Async"
