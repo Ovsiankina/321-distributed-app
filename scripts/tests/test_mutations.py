@@ -109,6 +109,21 @@ MUTATIONS = {
  "R6: service mounts a /v2 router under include_router(prefix='/api')": lambda root: (
      add("services/catalog/app/routers/catalog.py", "\n\nv2 = APIRouter(prefix=\"/v2/catalog\")\n\n\n@v2.get(\"/extra\")\ndef extra():\n    return {}\n")(root),
      add("services/catalog/app/main.py", "\napp.include_router(catalog.v2, prefix=\"/api\")\n")(root)),
+ "R6: service declares v2 through an f-string prefix": add("services/catalog/app/routers/catalog.py",
+   "\n\nVER = \"v2\"\nv2 = APIRouter(prefix=f\"/api/{VER}/catalog\")\n\n\n@v2.get(\"/extra\")\ndef extra():\n    return {}\n"),
+ "R6: service declares v2 through a constant imported from config": lambda root: (
+     add("services/catalog/app/config.py", "\nV2_PREFIX = \"/api/v2/catalog\"\n")(root),
+     add("services/catalog/app/routers/catalog.py", "\n\nfrom ..config import V2_PREFIX  # noqa: E402\n\nv2 = APIRouter(prefix=V2_PREFIX)\n\n\n@v2.get(\"/extra\")\ndef extra():\n    return {}\n")(root)),
+ "R6: service mounts an imported v2 router under /api": lambda root: (
+     add("services/catalog/app/routers/catalog.py", "\n\nv2 = APIRouter()\n\n\n@v2.get(\"/v2/catalog/extra\")\ndef extra():\n    return {}\n")(root),
+     add("services/catalog/app/main.py", "\nfrom .routers.catalog import v2 as extra_router  # noqa: E402\n\napp.include_router(extra_router, prefix=\"/api\")\n")(root)),
+ "R6: service mounts a router with a /v2 constant prefix under /api": lambda root: (
+     add("services/catalog/app/routers/catalog.py", "\n\nPFX = \"/v2/catalog\"\nv2 = APIRouter(prefix=PFX)\n\n\n@v2.get(\"/extra\")\ndef extra():\n    return {}\n")(root),
+     add("services/catalog/app/main.py", "\nfrom .routers.catalog import v2 as extra_router  # noqa: E402\n\napp.include_router(extra_router, prefix=\"/api\")\n")(root)),
+ "R6: Gateway v1 route mounted under include_router(prefix='/api')": lambda root: (
+     add("services/gateway/app/routers/legacy.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get(\"/catalog/videos\")\ndef videos():\n    return []\n")(root),
+     sub("services/gateway/app/main.py", "from .routers import fallback, v2", "from .routers import fallback, legacy, v2")(root),
+     sub("services/gateway/app/main.py", "app.include_router(v2.router)", "app.include_router(v2.router)\napp.include_router(legacy.router, prefix=\"/api\")")(root)),
  "R7: Gateway forwards every client header": sub("services/gateway/app/proxy.py", "    headers = {\n        name: request.headers[name] for name in _V2_HEADERS if name in request.headers\n    }", "    headers = dict(request.headers)"),
  "R7: Gateway whitelists x-user-id": sub("services/gateway/app/proxy.py", '    "authorization",\n', '    "authorization",\n    "x-user-id",\n    "x-channel-id",\n'),
  "R7: Gateway whitelists x-user-id in a second tuple": lambda root: (
@@ -137,6 +152,15 @@ MUTATIONS = {
  "R7: Gateway helper outside routers/ ignores needs_jwt": lambda root: (
      sub("services/gateway/app/proxy.py", '    forwarded_prefix: str = "/api/v2",\n', '    forwarded_prefix: str = "/api/v2",\n    needs_jwt: bool = False,\n')(root),
      sub("services/gateway/app/routers/v2.py", 'return await _forward_auth("favorites", request, needs_jwt=True)', 'return await forward_v2(request, upstream_base=config.auth_upstream_base(), path_prefix="/api/auth/", path_suffix="favorites", timeout_seconds=config.auth_timeout_seconds(), needs_jwt=True)')(root)),
+ "R7: Gateway helper calls require_jwt but swallows the 401": sub("services/gateway/app/routers/v2.py", "    identity = require_jwt(request) if needs_jwt else None\n", "    try:\n        identity = require_jwt(request) if needs_jwt else None\n    except HTTPException:\n        identity = None\n"),
+ "R7: Gateway helper checks the JWT only in a dead branch": sub("services/gateway/app/routers/v2.py", "identity = require_jwt(request) if needs_jwt else None", "identity = require_jwt(request) if needs_jwt and False else None"),
+ "R7: Gateway drops the JWT check, left in an unused nested def": lambda root: (
+     sub("services/gateway/app/routers/v2.py", "from fastapi import APIRouter, HTTPException, Request", "from fastapi import APIRouter, Depends, HTTPException, Request")(root),
+     sub("services/gateway/app/routers/v2.py", 'async def auth_me_v2(request: Request):\n    return await _forward_auth("me", request, needs_jwt=True)', 'async def auth_me_v2(request: Request):\n    def _unused(identity: dict = Depends(require_jwt)):\n        return identity\n    return await _forward_auth("me", request, needs_jwt=False)')(root)),
+ "CONTRACT: unspecified route mounted by imported name": lambda root: (
+     add("services/gateway/app/routers/extra.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get(\"/admin/users\")\ndef users():\n    return []\n")(root),
+     sub("services/gateway/app/main.py", "from .routers import fallback, v2", "from .routers import fallback, v2\nfrom .routers.extra import router as extra_router")(root),
+     sub("services/gateway/app/main.py", "app.include_router(v2.router)", "app.include_router(v2.router)\napp.include_router(extra_router, prefix=\"/api/v2\")")(root)),
  "R8: both services import a shared root package": lambda root: (add("common321/__init__.py", "X = 1\n")(root), add("services/auth/app/shared.py", "import common321\n")(root), add("services/catalog/app/shared.py", "import common321\n")(root)),
  "R8: two services import a shared lib kept under libs/": lambda root: (add("libs/stream321_common/stream321_common/__init__.py", "def envelope(kind, data):\n    return {'type': kind, 'data': data}\n")(root), add("services/auth/requirements.txt", "-e ../../libs/stream321_common\n")(root), add("services/catalog/requirements.txt", "-e ../../libs/stream321_common\n")(root), add("services/auth/app/shared.py", "from stream321_common import envelope  # noqa\n")(root), add("services/catalog/app/shared.py", "from stream321_common import envelope  # noqa\n")(root)),
  "R8: shared lib installed from a git URL": lambda root: (
@@ -196,6 +220,7 @@ MUTATIONS = {
 
 # The rule that must report each mutation (matched on the mutation name's prefix).
 EXPECT = {
+    "CONTRACT: unspecified": "CONTRACT-openapi",
     "R1 ingress": "R1-ingress", "R1 client": "R1-client", "R2": "R2-no-http", "R4": "R4-one-owner",
     "R5": "R5-no-video-on-bus",
     "R6": "R6-v2-in-gateway", "R7: Gateway forwards": "R7-identity", "R7: Gateway whitelists": "R7-identity", "R7: Gateway drops": "CONTRACT-openapi",

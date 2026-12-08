@@ -513,6 +513,66 @@ def test_contract_depends_require_jwt_and_mounted_prefix(tmp_path):
     assert check(tmp_path / "dep", "CONTRACT-openapi", f(dep=", dependencies=[Depends(require_jwt)]", default="None")) == []
 
 
+R6_LEGIT = {
+    "constant mount": {"services/catalog/app/routers/c.py": 'router = APIRouter(prefix="/catalog")\n\n@router.get("/x")\ndef f(): ...\n',
+                       "services/catalog/app/main.py": 'from .routers import c\nAPI = "/api"\napp.include_router(c.router, prefix=API)\n'},
+    "versioned internal router": {"services/catalog/app/c.py": 'v = APIRouter(prefix="/api/catalog/v2")\n\n@v.get("/ping")\ndef f(): ...\n'},
+    "gateway /v2 router under /api": {"services/gateway/app/routers/v2.py": 'router = APIRouter(prefix="/v2")\n\n@router.get("/x")\ndef f(): ...\n',
+                                      "services/gateway/app/main.py": 'from .routers import v2\napp.include_router(v2.router, prefix="/api")\n'},
+}
+
+
+@pytest.mark.parametrize("files", R6_LEGIT.values(), ids=R6_LEGIT)
+def test_r6_legit_mounts_are_not_flagged(tmp_path, files):
+    assert check(tmp_path, "R6-v2-in-gateway", files) == []
+
+
+JWT_SPEC = "paths:\n  /api/v2/auth/me:\n    get:\n      security:\n        - bearer: []\n"
+JWT_HEAD = "from typing import Annotated\nfrom fastapi import Depends, Security\nrouter = APIRouter(prefix=\"/api/v2\"{rargs})\n{pre}\n"
+JWT_ROUTE = '@router.get("/auth/me"{dec})\nasync def me(request{sig}):\n{body}\n'
+JWT_CASES = {
+    "decorator dependencies": dict(dec=", dependencies=[Depends(require_jwt)]"),
+    "Annotated in the signature": dict(sig=", i: Annotated[dict, Depends(require_jwt)]"),
+    "Annotated alias": dict(pre="Identity = Annotated[dict, Depends(require_jwt)]", sig=", i: Identity"),
+    "router dependencies": dict(rargs=", dependencies=[Depends(require_jwt)]"),
+    "Security": dict(sig=", i: dict = Security(require_jwt)"),
+    "dependency wrapping require_jwt": dict(pre="def cur(request):\n    return require_jwt(request)", sig=", i: dict = Depends(cur)"),
+    "called nested def": dict(body="    def chk():\n        require_jwt(request)\n    chk()\n    return 1"),
+    "try that re-raises": dict(body="    try:\n        require_jwt(request)\n    except HTTPException:\n        raise\n    return 1"),
+}
+JWT_BAD = {
+    "unused nested def": dict(body="    def _u(i: dict = Depends(require_jwt)):\n        return i\n    return 1"),
+    "swallowed 401": dict(body="    try:\n        require_jwt(request)\n    except HTTPException:\n        pass\n    return 1"),
+    "dead branch": dict(body="    if needs and False:\n        require_jwt(request)\n    return 1"),
+    "constant-false if": dict(body="    if False:\n        require_jwt(request)\n    return 1"),
+}
+
+
+def jwt_files(**kw):
+    kw = {"rargs": "", "pre": "", "dec": "", "sig": "", "body": "    return 1", **kw}
+    py = JWT_HEAD.format(**kw) + JWT_ROUTE.format(**kw)
+    return {"docs/api/gateway.openapi.yaml": JWT_SPEC, "services/gateway/app/routers/v2.py": py}
+
+
+@pytest.mark.parametrize("kw", JWT_CASES.values(), ids=JWT_CASES)
+def test_contract_jwt_dependency_forms_count(tmp_path, kw):
+    assert check(tmp_path, "CONTRACT-openapi", jwt_files(**kw)) == []
+
+
+@pytest.mark.parametrize("kw", JWT_BAD.values(), ids=JWT_BAD)
+def test_contract_jwt_that_cannot_run_does_not_count(tmp_path, kw):
+    assert check(tmp_path, "CONTRACT-openapi", jwt_files(**kw))
+
+
+def test_contract_router_mounted_by_alias_and_constant(tmp_path):
+    spec = JWT_SPEC.replace("security:\n        - bearer: []", "x: 1")
+    py = 'router = APIRouter()\n\n@router.get("/auth/me")\nasync def me(): ...\n'
+    main = 'from .routers.v2 import router as r\nAPI_V2 = "/api/v2"\napp.include_router(r, prefix=API_V2)\n'
+    files = {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": py, "services/gateway/app/main.py": main}
+    assert check(tmp_path, "CONTRACT-openapi", files) == []
+    assert check(tmp_path / "bad", "CONTRACT-openapi", {**files, "services/gateway/app/main.py": main.replace('= "/api/v2"', '= "/api/v2/x"')})
+
+
 def test_r8_root_level_package(tmp_path):
     bad_and_good(
         tmp_path, "R8-no-shared-code",
