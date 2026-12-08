@@ -52,3 +52,19 @@ class TokenResponse(BaseModel):
 class UserResponse(BaseModel):
     id: int
     email: str
+
+
+class VideoRefResponse(BaseModel):
+    id: str
+    title: str
+    channel_id: str
+
+
+class FavoritesResponse(BaseModel):
+    video_ids: list[str]
+    videos: list[VideoRefResponse]
+
+
+class FavoriteActionResponse(BaseModel):
+    ok: bool
+    video_id: str

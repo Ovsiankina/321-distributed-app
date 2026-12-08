@@ -1,18 +1,20 @@
 import jwt
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..models import User
+from ..models import Favorite, User, VideoRef
 from ..passwords import hash_password, verify_dummy_password, verify_password
 from ..rate_limit import login_limiter
 from ..schemas import (
     LoginRequest,
     RegisterRequest,
+    FavoriteActionResponse,
+    FavoritesResponse,
     TokenResponse,
     UserResponse,
     normalize_email,
@@ -99,3 +101,66 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
 @router.get("/me", response_model=UserResponse)
 def me(user: User = Depends(current_user)):
     return UserResponse(id=user.id, email=user.email)
+
+
+def current_user_id(
+    x_user_id: str | None = Header(default=None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+) -> int:
+    """v2 : X-User-Id posé par la Gateway. v1 : le JWT, comme /me."""
+    if x_user_id is not None:
+        if not x_user_id.isdecimal():
+            raise _unauthorized()
+        return int(x_user_id)
+    if credentials is None:
+        raise _unauthorized()
+    try:
+        return verify_token(credentials.credentials)
+    except jwt.InvalidTokenError:
+        raise _unauthorized() from None
+
+
+@router.get("/favorites", response_model=FavoritesResponse)
+def list_favorites(user_id: int = Depends(current_user_id), db: Session = Depends(get_db)):
+    refs = db.scalars(
+        select(VideoRef)
+        .join(Favorite, Favorite.video_id == VideoRef.video_id)
+        .where(Favorite.user_id == user_id)
+        .order_by(Favorite.created_at.desc(), Favorite.id.desc())
+    ).all()
+    return FavoritesResponse(
+        video_ids=[ref.video_id for ref in refs],
+        videos=[
+            {"id": ref.video_id, "title": ref.title, "channel_id": ref.channel_id}
+            for ref in refs
+        ],
+    )
+
+
+@router.post("/favorites/{video_id}", status_code=201, response_model=FavoriteActionResponse)
+def add_favorite(
+    video_id: str, user_id: int = Depends(current_user_id), db: Session = Depends(get_db)
+):
+    if db.get(VideoRef, video_id) is None:
+        raise HTTPException(status_code=404, detail="Vidéo introuvable")
+    exists = db.scalar(
+        select(Favorite.id).where(Favorite.user_id == user_id, Favorite.video_id == video_id)
+    )
+    if exists is None:
+        db.add(Favorite(user_id=user_id, video_id=video_id))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()  # course avec une requête identique : déjà présent
+    return FavoriteActionResponse(ok=True, video_id=video_id)
+
+
+@router.delete("/favorites/{video_id}", status_code=204)
+def remove_favorite(
+    video_id: str, user_id: int = Depends(current_user_id), db: Session = Depends(get_db)
+):
+    db.execute(
+        delete(Favorite).where(Favorite.user_id == user_id, Favorite.video_id == video_id)
+    )
+    db.commit()
+    return Response(status_code=204)
