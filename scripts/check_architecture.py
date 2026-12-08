@@ -14,7 +14,7 @@ SKIP_DIRS = {".git", "node_modules", ".claude", ".venv", "venv", "__pycache__", 
 PORT_OWNER = {"8000": "gateway", "8001": "auth", "8002": "catalog", "8003": "upload"}
 ALIAS = {"media": "upload"}  # k8s calls the upload service "media"
 SERVICES = ["auth", "catalog", "gateway", "media", "upload"]
-HTTP_TOP = {"httpx", "requests", "aiohttp", "urllib", "socket"}  # `http.client` is matched separately
+HTTP_TOP = {"httpx", "requests", "aiohttp", "urllib"}  # `http.client` is matched separately
 SERVICE_DIRS = {"auth", "catalog", "gateway", "rabbitmq", "upload"}
 WORKLOADS = {"auth", "catalog", "gateway", "media", "spa", "traefik", "auth-db", "catalog-db", "rabbitmq", "prometheus"}
 QUEUE_PREFIX = {"auth": "auth.", "catalog": "catalog.", "upload": "media."}
@@ -179,6 +179,17 @@ def r2_no_http(c: Ctx):
             for ln, mod in imported_modules(tree):
                 if bad_http(mod):
                     c.add("R2-no-http", p, ln, f"{svc} imports HTTP client {mod}")
+            for n in ast.walk(tree):  # raw TCP; plain `import socket` (gethostname...) stays legal
+                if not isinstance(n, ast.Call):
+                    continue
+                f = n.func
+                name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+                recv = f.value.id if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) else ""
+                # shortcut: `.connect` only on receivers named *sock*, bare `socket()` after `from socket import socket` is missed
+                if name in ("open_connection", "create_connection") or (recv == "socket" and name == "socket") or (
+                    name == "connect" and "sock" in recv
+                ):
+                    c.add("R2-no-http", p, n.lineno, f"{svc} opens a raw TCP connection ({name})")
     own = lambda s: ALIAS.get(s, s)
     for p in c.files("services/*/app/**/*.py", "services/*/docker-compose*.yml", skip_tests=True):
         svc = c.service_of(p)
