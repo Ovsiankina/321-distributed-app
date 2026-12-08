@@ -152,6 +152,9 @@ MUTATIONS = {
    sub(CMAIN, "app.include_router(catalog.router)", 'app.include_router(catalog.router)\n\n\ndef _mount():\n    base = "/api/v2/catalog"\n    app.include_router(catalog.extra_router, prefix=base)\n\n\n_mount()')),
  "R6: service declares v2 through a str.format prefix": add(CATR, '\n\nv2 = APIRouter(prefix="/api/{}/catalog".format("v2"))\n\n\n@v2.get("/extra")\ndef extra():\n    return {}\n'),
  "R6: Gateway v1 route via app.add_api_route": add(GMAIN, '\n\ndef v1_videos():\n    return []\n\n\napp.add_api_route("/api/catalog/videos", v1_videos)\n'),
+ "R6: service declares v2 via app.add_route": add(CMAIN, '\n\nasync def extra(request):\n    from fastapi.responses import JSONResponse\n    return JSONResponse({})\n\n\napp.add_route("/api/v2/catalog/extra", extra)\n'),
+ "R6: Gateway v1 route via app.add_route": sub(GMAIN, "app.include_router(metrics.router)", 'async def v1_videos(request):\n    from fastapi.responses import JSONResponse\n    return JSONResponse([])\n\n\napp.add_route("/api/catalog/videos", v1_videos)\napp.include_router(metrics.router)'),
+ "R6: service declares v2 as a WebSocket route": add(CMAIN, '\n\n@app.websocket("/api/v2/catalog/live")\nasync def live(ws):\n    await ws.accept()\n'),
  "R7: Gateway forwards every client header": sub("services/gateway/app/proxy.py", "    headers = {\n        name: request.headers[name] for name in _V2_HEADERS if name in request.headers\n    }", "    headers = dict(request.headers)"),
  "R7: Gateway whitelists x-user-id": sub("services/gateway/app/proxy.py", '    "authorization",\n', '    "authorization",\n    "x-user-id",\n    "x-channel-id",\n'),
  "R7: Gateway whitelists x-user-id in a second tuple": lambda root: (
@@ -212,6 +215,12 @@ MUTATIONS = {
  "R7: Gateway drops the JWT check, left in an unused nested def": lambda root: (
      sub("services/gateway/app/routers/v2.py", "from fastapi import APIRouter, HTTPException, Request", "from fastapi import APIRouter, Depends, HTTPException, Request")(root),
      sub("services/gateway/app/routers/v2.py", 'async def auth_me_v2(request: Request):\n    return await _forward_auth("me", request, needs_jwt=True)', 'async def auth_me_v2(request: Request):\n    def _unused(identity: dict = Depends(require_jwt)):\n        return identity\n    return await _forward_auth("me", request, needs_jwt=False)')(root)),
+ "R7: Gateway helper gate as a short-circuit and, /auth/me passes false": both(
+   sub(V2, HELPER, "    identity = (needs_jwt and require_jwt(request)) or None\n"), sub(V2, '_forward_auth("me", request, needs_jwt=True)', '_forward_auth("me", request, needs_jwt=False)')),
+ "R7: Gateway helper gate flag read from a module constant set to False": both(
+   sub(V2, 'router = APIRouter(prefix="/api/v2", tags=["v2"])', 'router = APIRouter(prefix="/api/v2", tags=["v2"])\n_ME_NEEDS_JWT = False'),
+   sub(V2, '_forward_auth("me", request, needs_jwt=True)', '_forward_auth("me", request, needs_jwt=_ME_NEEDS_JWT)')),
+ "CONTRACT: shadowed secured /auth/me by an earlier catch-all": sub(V2, '@router.post("/auth/register")', '@router.api_route("/auth/{path:path}", methods=["GET"])\nasync def auth_any_v2(path: str, request: Request):\n    return await _forward_auth(path, request, needs_jwt=False)\n\n\n@router.post("/auth/register")'),
  "CONTRACT: unspecified route mounted by imported name": lambda root: (
      add("services/gateway/app/routers/extra.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get(\"/admin/users\")\ndef users():\n    return []\n")(root),
      sub("services/gateway/app/main.py", "from .routers import fallback, v2", "from .routers import fallback, v2\nfrom .routers.extra import router as extra_router")(root),
@@ -287,6 +296,7 @@ MUTATIONS = {
 # The rule that must report each mutation (matched on the mutation name's prefix).
 EXPECT = {
     "CONTRACT: unspecified": "CONTRACT-openapi",
+    "CONTRACT: shadowed": "CONTRACT-openapi",
     "R1 ingress": "R1-ingress", "R1 client": "R1-client", "R2": "R2-no-http", "R4": "R4-one-owner",
     "R5": "R5-no-video-on-bus",
     "R6": "R6-v2-in-gateway", "R7: Gateway forwards": "R7-identity", "R7: Gateway whitelists": "R7-identity", "R7: Gateway drops": "CONTRACT-openapi",

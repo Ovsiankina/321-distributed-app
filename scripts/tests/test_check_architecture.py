@@ -560,6 +560,7 @@ JWT_CASES = {
     "module-level guard instance": dict(pre="class Guard:\n    def __call__(self, request):\n        return require_jwt(request)\nguard = Guard()", sig=", i: dict = Depends(guard)"),
     "dependency of a dependency": dict(pre="def creator(i: dict = Depends(require_jwt)):\n    return i", sig=", i: dict = Depends(creator)"),
     "helper flag of any name, true": dict(pre="def fwd(r, secure):\n    return require_jwt(r) if secure else None", body="    return fwd(request, secure=True)"),
+    "except that returns an error helper": dict(pre="def _problem(exc):\n    return JSONResponse({}, status_code=exc.status_code)", body="    try:\n        require_jwt(request)\n    except HTTPException as exc:\n        return _problem(exc)\n    return 1"),
     "helper flag defaulting to true": dict(pre="def fwd(r, strict=True):\n    return require_jwt(r) if strict else None", body="    return fwd(request)"),
 }
 JWT_BAD = {
@@ -569,6 +570,8 @@ JWT_BAD = {
     "constant-false if": dict(body="    if False:\n        require_jwt(request)\n    return 1"),
     "helper flag of any name, false": dict(pre="def fwd(r, secure):\n    return require_jwt(r) if secure else None", body="    return fwd(request, secure=False)"),
     "helper flag defaulting to false": dict(pre="def fwd(r, strict=False):\n    return require_jwt(r) if strict else None", body="    return fwd(request)"),
+    "short-circuit and, flag false": dict(pre="def fwd(r, secure):\n    return (secure and require_jwt(r)) or None", body="    return fwd(request, secure=False)"),
+    "flag from a module constant set to false": dict(pre="OFF = False\ndef fwd(r, secure):\n    return require_jwt(r) if secure else None", body="    return fwd(request, secure=OFF)"),
     "suppress(HTTPException)": dict(pre="import contextlib", body="    with contextlib.suppress(HTTPException):\n        require_jwt(request)\n    return 1"),
     "after the return": dict(body="    return 1\n    require_jwt(request)"),
     "except that forwards": dict(pre="async def fwd(r): ...", body="    try:\n        require_jwt(request)\n    except HTTPException:\n        return await fwd(request)\n    return 1"),
@@ -613,6 +616,8 @@ R6_BAD = {
     "methods in a constant": 'M = ["GET"]\nv = APIRouter(prefix="/api")\n\n@v.api_route("/v2/x", methods=M)\ndef f(): ...\n',
     "add_api_route": 'v = APIRouter(prefix="/api")\ndef f(): ...\nv.add_api_route("/v2/x", f)\n',
     "str.format prefix": 'v = APIRouter(prefix="/api/{}/x".format("v2"))\n\n@v.get("/y")\ndef f(): ...\n',
+    "app.add_route": 'async def f(r): ...\napp.add_route("/api/v2/x", f)\n',
+    "websocket": '@app.websocket("/api/v2/x")\nasync def f(ws): ...\n',
     "function-local prefix": 'r = APIRouter()\n\n@r.get("/x")\ndef f(): ...\n\ndef mount(app):\n    base = "/api/v2"\n    app.include_router(r, prefix=base)\n',
 }
 
@@ -620,6 +625,15 @@ R6_BAD = {
 @pytest.mark.parametrize("py", R6_BAD.values(), ids=R6_BAD)
 def test_r6_v2_declared_by_any_route_form(tmp_path, py):
     assert check(tmp_path, "R6-v2-in-gateway", {"services/catalog/app/c.py": py})
+
+
+def test_contract_earlier_catch_all_shadows_specific_route(tmp_path):
+    spec = "paths:\n  /api/v2/auth/me:\n    get:\n      x: 1\n"
+    catch = '@router.api_route("/auth/{path:path}", methods=["GET"])\nasync def a(path): ...\n\n'
+    me = '@router.get("/auth/me")\nasync def me(): ...\n'
+    head = 'router = APIRouter(prefix="/api/v2")\n\n'
+    f = lambda body: {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": head + body}
+    bad_and_good(tmp_path, "CONTRACT-openapi", f(catch + me), f(me + catch))
 
 
 def test_contract_router_mounted_by_alias_and_constant(tmp_path):

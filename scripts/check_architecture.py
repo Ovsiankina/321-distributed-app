@@ -645,7 +645,7 @@ class Svc:
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     for d in n.decorator_list:
                         self.declare(mn, d, n, n.decorator_list)
-                elif isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "add_api_route":
+                elif isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("add_api_route", "add_route", "add_websocket_route", "add_api_websocket_route"):
                     e = n.args[1] if len(n.args) > 1 else next((k.value for k in n.keywords if k.arg == "endpoint"), None)
                     self.declare(mn, n, self.function(mn, getattr(e, "id", None)), [n])
 
@@ -660,7 +660,9 @@ class Svc:
         path = self.ev(mn, a0) if a0 is not None else None
         if path is None:
             return
-        if f.attr in ("api_route", "add_api_route"):
+        if f.attr in ("websocket", "add_websocket_route", "add_api_websocket_route"):
+            methods = ["ws"]
+        elif f.attr in ("api_route", "add_api_route", "route", "add_route"):
             ms = next((k.value for k in d.keywords if k.arg == "methods"), None)
             methods = ["get"] if ms is None else self.methods(mn, ms) or ["get", "post", "put", "patch", "delete"]  # unknown: any
         elif f.attr in ("get", "post", "put", "patch", "delete"):
@@ -791,15 +793,25 @@ def _name(n):
     return getattr(n, "id", None) or getattr(n, "attr", None)
 
 
-def _swallows(h) -> bool:
-    """An except clause that catches HTTPException and neither raises nor returns an error response (a returned forward is no error)."""
+def _error_helper(f) -> bool:
+    # shortcut: a plain def (no await inside) that raises, returns a *Response or sets a status_code is an error builder; an async one is a forward.
+    return isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and not any(isinstance(x, ast.Await) for x in ast.walk(f)) and any(
+        isinstance(x, ast.Raise) or isinstance(x, ast.Call) and (
+            (_name(x.func) or "").endswith("Response") or any(k.arg == "status_code" and not (isinstance(k.value, ast.Constant) and k.value.value < 400) for k in x.keywords))
+        for x in ast.walk(f))
+
+
+def _swallows(h, helpers=None) -> bool:
+    """An except clause that catches HTTPException and neither raises nor returns an error response (a returned forward is no error;
+    a returned error helper, looked up in `helpers`, is)."""
     t = h.type
     if not (t is None or {_name(e) for e in (t.elts if isinstance(t, ast.Tuple) else [t])} & _CATCH):
         return False
     for x in ast.walk(h):
         v = x.value.value if isinstance(x, ast.Return) and isinstance(x.value, ast.Await) else getattr(x, "value", None)
         if isinstance(x, ast.Raise) or isinstance(x, ast.Return) and v is not None and (
-                not isinstance(v, ast.Call) or (_name(v.func) or "").endswith("Response") or any(k.arg == "status_code" for k in v.keywords)):
+                not isinstance(v, ast.Call) or (_name(v.func) or "").endswith("Response") or any(k.arg == "status_code" for k in v.keywords)
+                or _error_helper((helpers or {}).get(_name(v.func)))):
             return False
     return True
 
@@ -814,7 +826,7 @@ def _trim(stmts):
     return out
 
 
-def _live(n, env=None):
+def _live(n, env=None, helpers=None):
     """Children of `n` that can run: no dead branch, no code after a return, no swallowed try or suppress() body, no nested def
     (called ones are followed by the caller)."""
     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
@@ -823,8 +835,15 @@ def _live(n, env=None):
         t = _truth(n.test, env)
         body, orelse = (_trim([x] if isinstance(x, ast.AST) else x) for x in (n.body, n.orelse))
         return [n.test, *([] if t is False else body), *([] if t is True else orelse)]
+    if isinstance(n, ast.BoolOp):  # `flag and require_jwt(r)`: operands after a constant short-circuit never run
+        out = []
+        for v in n.values:
+            out.append(v)
+            if _truth(v, env) is isinstance(n.op, ast.Or):
+                break
+        return out
     if isinstance(n, ast.Try):
-        return _trim(n.finalbody) if any(_swallows(h) for h in n.handlers) else [*_trim(n.body), *n.handlers, *_trim(n.orelse), *_trim(n.finalbody)]
+        return _trim(n.finalbody) if any(_swallows(h, helpers) for h in n.handlers) else [*_trim(n.body), *n.handlers, *_trim(n.orelse), *_trim(n.finalbody)]
     if isinstance(n, (ast.With, ast.AsyncWith)) and any(
             isinstance(i.context_expr, ast.Call) and _name(i.context_expr.func) == "suppress" and {_name(a) for a in i.context_expr.args} & _CATCH
             for i in n.items):
@@ -871,6 +890,9 @@ def checks_jwt(fn, helpers=None, deps=(), seen=(), env=None) -> bool:
     # helpers: name -> gateway function or class, or Annotated alias holding a Depends. A call to a helper is followed with its arguments
     # bound (env), so a flag parameter of any name that gates require_jwt must be true; an unknown function is assumed to ignore the JWT.
     helpers, a = helpers or {}, fn.args
+    # module constants (`NEEDS_JWT = False`) are truth values too, unless a parameter of this name shadows them
+    params = {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs]}
+    env = {**{k: t for k, v in helpers.items() if k not in params and isinstance(v, ast.expr) and (t := _truth(v)) is not None}, **(env or {})}
     sig = [*deps, *fn.decorator_list, *(x.annotation for x in [*a.posonlyargs, *a.args, *a.kwonlyargs] if x.annotation), *a.defaults, *(d for d in a.kw_defaults if d)]
     if any(_jwt_dep(x, helpers, (*seen, fn)) for x in sig):
         return True
@@ -886,7 +908,7 @@ def checks_jwt(fn, helpers=None, deps=(), seen=(), env=None) -> bool:
             if isinstance(h, (ast.FunctionDef, ast.AsyncFunctionDef)) and h is not fn and h not in seen \
                     and checks_jwt(h, helpers, (), (*seen, fn, h), _bind(h, n, env)):
                 return True
-        stack.extend(_live(n, env))
+        stack.extend(_live(n, env, helpers))
     return False
 
 
@@ -924,6 +946,14 @@ def contract_openapi(c: Ctx):
             continue
         if (path, m) not in spec_set:
             c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is not in gateway.openapi.yaml")
+
+    for path, m, p, ln, *_ in routes:  # an earlier route of the same file that matches this path serves it first
+        for q, mm, p2, ln2, *_ in routes:
+            # shortcut: a trailing `{}` matches any depth (norm() drops the `:path` converter), so `/x/{id}` over-shadows `/x/a/b`.
+            seg = lambda s: s.split("/")
+            if p2 == p and mm == m and ln2 < ln and q != path and (path, m) in spec_set and len(seg(q)) <= len(seg(path)) and all(
+                    a == "{}" or a == b for a, b in zip(seg(q), seg(path))) and (len(seg(q)) == len(seg(path)) or seg(q)[-1] == "{}"):
+                c.add("CONTRACT-openapi", p, ln, f"{m.upper()} {path} is shadowed by the earlier route {q} (line {ln2})")
 
     helpers = {}  # gateway functions by name, and module-level aliases holding a Depends/Security (Annotated[...])
     for p in c.files("services/gateway/app/**/*.py"):
