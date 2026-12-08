@@ -24,7 +24,12 @@ Copier `k8s/config/secret.example.yaml` vers `k8s/secret.yaml`, remplir les mots
 ```bash
 kubectl apply -f k8s/secret.yaml
 kubectl apply -k k8s/
+kubectl apply -k k8s/observability/
 ```
+
+`k8s/observability/` est un kustomize à part (namespace `observability`, Prometheus) : `kubectl apply -k k8s/` ne l'installe pas.
+
+La paire Ed25519 du JWT se génère comme dans `services/auth/README.md` (`openssl genpkey -algorithm ed25519`, puis `openssl pkey -pubout`). La clé privée va dans `AUTH_JWT_PRIVATE_KEY`, la publique dans `GATEWAY_JWT_PUBLIC_KEY`.
 
 `k8s/secret.yaml` n'est pas versionné. MariaDB et RabbitMQ lisent le mot de passe seulement à la création du volume. Le changer ensuite ne met pas à jour le compte déjà créé.
 
@@ -93,8 +98,33 @@ kubectl apply -f k8s/namespace.yaml
 kubectl apply -f k8s/secret.yaml
 kubectl -n stream321 create secret tls stream321-tls --cert=k8s/tls/tls.crt --key=k8s/tls/tls.key
 kubectl apply -k deploy/kind
+kubectl apply -k k8s/observability/
 kubectl -n stream321 rollout status deploy/traefik
 ```
+
+Au premier démarrage, `auth` et `catalog` redémarrent quelques fois tant que
+leur base n'est pas prête, et `rabbitmq-0` peut redémarrer une fois : c'est
+normal. `kubectl -n stream321 wait --for=condition=Ready pod --all` attend la
+fin.
+
+### Jeu de démonstration
+
+`datasets/` n'est pas versionné : y mettre les MP4, nommés `<id>.mp4` avec les
+`id` de `services/catalog/fixtures/catalog.json` (11 caractères parmi
+`A-Za-z0-9_-`). Les fichiers sont copiés dans le volume `media-videos`, que
+seul un pod de Média monte, puis `announce` publie un `video.uploaded`
+(`origin=dataset`) par fichier : le Catalog en retient la miniature. À faire
+une fois, après le déploiement :
+
+```bash
+POD=$(kubectl -n stream321 get pod -l app.kubernetes.io/name=media -o name | head -1 | cut -d/ -f2)
+kubectl -n stream321 cp datasets/videos/. "$POD":/data/videos/
+kubectl -n stream321 exec deploy/media -- python -m app.announce   # affiche le nombre de fichiers publiés
+curl -s http://127.0.0.1/api/v2/catalog/videos                     # total: 10
+```
+
+Sans fichier, n'importe quel MP4 court fait l'affaire :
+`ffmpeg -f lavfi -i testsrc=duration=5:size=320x180:rate=15 -pix_fmt yuv420p <id>.mp4`.
 
 L'application répond alors sur `http://127.0.0.1` (port 80) et sur
 `https://127.0.0.1:8443`. Le 443 de la machine étant souvent déjà pris,
