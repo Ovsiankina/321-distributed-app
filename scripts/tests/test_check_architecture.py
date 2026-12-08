@@ -599,6 +599,23 @@ def test_po_dropped_tech_substring(tmp_path):
         {"services/gateway/requirements.txt": "fastapi\n", "services/gateway/app/x.py": "import json\n"},
     )
 
+@pytest.mark.parametrize("bad", [
+    "_bodies: dict = {}\n\n\ndef put(k, v):\n    _bodies[k] = v\n\n\ndef get(k):\n    return _bodies.get(k)\n",
+    "class M:\n    def __init__(self):\n        self.items = {}\n\n    def put(self, k, v):\n        self.items[k] = v\n\n    def get(self, k):\n        return self.items.get(k)\n",
+    "def put(r, k, v):\n    r.app.state.responses[k] = v\n\n\ndef get(r, k):\n    return r.app.state.responses.get(k)\n",
+])
+def test_po_gateway_cache_by_shape(tmp_path, bad):
+    inflight = "_inflight: dict = {}\n\n\ndef enter(r):\n    _inflight[r] = _inflight.get(r, 0) + 1\n"
+    bad_and_good(tmp_path, "PO-no-dropped-tech", {"services/gateway/app/x.py": bad}, {"services/gateway/app/x.py": inflight})
+
+
+def test_po_memcached_is_dropped(tmp_path):
+    bad_and_good(
+        tmp_path, "PO-no-dropped-tech",
+        {"services/gateway/requirements.txt": "pymemcache==4.0.0\n", "services/gateway/app/x.py": "from pymemcache.client.base import Client\n"},
+        {"services/gateway/requirements.txt": "fastapi\n", "services/gateway/app/x.py": "import json\n"},
+    )
+
 
 def test_no_new_service(tmp_path):
     wl = "kind: Deployment\nmetadata:\n  name: {n}\n"
@@ -655,6 +672,24 @@ def test_r5_mime_type_key_and_size_metadata_are_not_payloads(tmp_path):
         {"services/upload/app/x.py": 'T = {"video/mp4": ".mp4"}\nlog = {"video_size_bytes": n}\n'},
     )
 
+@pytest.mark.parametrize("key,val", [
+    ("payload", "base64.b64encode(f.read_bytes()).decode()"), ("video_file_bytes", "f.read_bytes().hex()"),
+    ("video_binary", "d"), ("video_raw_content", "d"),
+])
+def test_r5_file_content_under_any_key(tmp_path, key, val):
+    src = 'await publish_event("video.uploaded", {{"video_id": v, "{k}": {v}}})\n'
+    bad_and_good(
+        tmp_path, "R5-no-video-on-bus",
+        {"services/upload/app/x.py": src.format(k=key, v=val)},
+        {"services/upload/app/x.py": src.format(k="video_title", v="1")},
+    )
+
+
+def test_r5_metadata_keys_are_not_payloads(tmp_path):
+    assert check(tmp_path, "R5-no-video-on-bus", {"services/upload/app/x.py": (
+        'a = {"video_id": v, "video_content_type": "video/mp4"}\nb = {"mp4_path": str(p)}\n'
+        'c = {"file": name, "status": "received"}\nd = {"video_count": n, "video_duration_seconds": d, "video_title": "x"}\n')}) == []
+
 
 def test_bus_video_dot_noun_is_not_an_event_type(tmp_path):
     assert check(tmp_path, "BUS-contract", {"services/upload/app/x.py": "KIND = 'video.part'\n"}) == []
@@ -665,6 +700,13 @@ def test_bus_video_file_name_is_not_an_event_type(tmp_path):
         tmp_path, "BUS-contract",
         {"services/upload/app/x.py": 'kind = "video.deleted"\nawait publish_event(kind, {})\n'},
         {"services/upload/app/x.py": "DEFAULT_NAME = 'video.mp4'\n"},
+    )
+
+def test_bus_video_ready_through_publish_event(tmp_path):
+    bad_and_good(
+        tmp_path, "BUS-contract",
+        {"services/upload/app/x.py": 'await messaging.publish_event("video.ready", payload)\n'},
+        {"services/upload/app/x.py": 'await messaging.publish_event("video.uploaded", payload)\nA = "video.part"\n'},
     )
 
 
