@@ -117,9 +117,12 @@ fin.
 `datasets/` n'est pas versionné : y mettre les MP4, nommés `<id>.mp4` avec les
 `id` de `services/catalog/fixtures/catalog.json` (11 caractères parmi
 `A-Za-z0-9_-`). Les fichiers sont copiés dans le volume `media-videos`, que
-seul un pod de Média monte, puis `announce` publie un `video.uploaded`
-(`origin=dataset`) par fichier : le Catalog en retient la miniature. À faire
-une fois, après le déploiement :
+seul un pod de Média monte, puis `announce` réencode chaque MP4 en HLS (360p,
+et 720p si la source l'atteint), supprime le MP4 et publie un `video.uploaded`
+(`origin=dataset`) par dossier HLS : le Catalog en retient la miniature et les
+qualités. Le réencodage prend environ un cinquième de la durée de chaque
+vidéo ; `announce` se relance sans rien réencoder. À faire une fois, après le
+déploiement :
 
 ```bash
 POD=$(kubectl -n stream321 get pod -l app.kubernetes.io/name=media -o name | head -1 | cut -d/ -f2)
