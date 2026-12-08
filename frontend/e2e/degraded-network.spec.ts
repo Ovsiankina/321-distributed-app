@@ -1,4 +1,4 @@
-import { expect, test, type CDPSession, type Page } from '@playwright/test'
+import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test'
 
 // Chrome devtools network emulation. Throughput is in bytes per second, -1 means unlimited.
 async function throttle(
@@ -68,17 +68,20 @@ test('playback starts and seeking works on a slow link', async ({ page }) => {
 })
 
 test('playback resumes after a network cut', async ({ page }) => {
+  test.setTimeout(240_000)
   const cdp = await throttle(page, SLOW)
   await page.goto(`/watch/${videoId}`)
   await expect.poll(async () => (await videoState(page)).currentTime, { timeout: 60_000 }).toBeGreaterThan(0.5)
 
-  await throttle(page, { offline: true })
-  // Let the buffer drain: the player must stall, not keep playing from a full cache.
-  await page.waitForTimeout(5_000)
-  const stalled = await videoState(page)
-  expect(stalled.readyState).toBeLessThan(3)
-  const stalledAt = stalled.currentTime
+  // Chromium's offline emulation did not stop the hls.js segment loads (the buffer kept
+  // growing): refuse them as a dropped connection would.
+  const cut = (route: Route) => route.abort('internetdisconnected')
+  await page.context().route('**/api/v2/stream/**', cut)
+  // hls.js buffers ahead: stay offline until the buffer is drained and the player stalls.
+  await expect.poll(async () => (await videoState(page)).readyState, { timeout: 90_000 }).toBeLessThan(3)
+  const stalledAt = (await videoState(page)).currentTime
 
+  await page.context().unroute('**/api/v2/stream/**', cut)
   await cdp.send('Network.emulateNetworkConditions', {
     offline: false,
     latency: 0,
