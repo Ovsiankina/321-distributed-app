@@ -69,7 +69,7 @@ def imported_modules(tree):
 def r1_client(c: Ctx):
     for p in c.files("frontend/src/**/*"):
         for i, line in c.lines(p):
-            if re.search(r"(?<!\w)/api/(?!v2/)", line):
+            if re.search(r"(?<!\w)/api/(?!v2(?![\w-]))", line):
                 c.add("R1-client", p, i, "SPA calls a non-/api/v2 path")
     vite = c.root / "frontend/vite.config.ts"
     if vite.exists():

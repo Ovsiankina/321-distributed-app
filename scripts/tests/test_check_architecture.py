@@ -36,6 +36,14 @@ def test_r1_client_source(tmp_path):
     )
 
 
+def test_r1_client_base_constant(tmp_path):
+    bad_and_good(
+        tmp_path, "R1-client",
+        {"frontend/src/a.ts": "const API_BASE = '/api/v2beta'", "frontend/vite.config.ts": VITE_OK},
+        {"frontend/src/a.ts": "const API_BASE = '/api/v2'", "frontend/vite.config.ts": VITE_OK},
+    )
+
+
 def test_r1_client_vite_proxy(tmp_path):
     bad = "export default { server: { proxy: { '/api': 'http://127.0.0.1:8002' } } }"
     bad_and_good(
