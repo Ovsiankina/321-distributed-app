@@ -809,8 +809,9 @@ déjà faite ; ils restent vrais tant que l'étape 19 n'est pas livrée.
     - vidéo H.264 (`libx264`, `-preset veryfast`, profil `main`), réduite par
       `scale=-2:360` et `scale=-2:720` ; audio AAC 128 kb/s (une source sans
       piste audio donne des qualités sans audio) ;
-    - débits visés d'environ 800 kb/s en 360p et 2,5 Mb/s en 720p, avec
-      `-maxrate` et `-bufsize` ;
+    - qualité constante plafonnée (`-crf 23`, `-maxrate` 800 kb/s en 360p et
+      2,5 Mb/s en 720p, `-bufsize` double) : une source légère n'est pas
+      gonflée, une source lourde est ramenée au plafond ;
     - images clés forcées toutes les 6 s (`-force_key_frames
       expr:gte(t,n_forced*6)`) pour que les segments des deux qualités
       tombent aux mêmes instants : le lecteur peut changer de qualité à

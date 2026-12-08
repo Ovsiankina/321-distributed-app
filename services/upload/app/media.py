@@ -60,11 +60,13 @@ def build_ladder(source: Path, directory: Path, qualities: list[str]) -> None:
     for i, q in enumerate(qualities):
         kbps = RENDITIONS[q][1]
         cmd += ["-map", f"[v{i}]"] + (["-map", "0:a:0"] if audio else [])
-        cmd += [f"-b:v:{i}", f"{kbps}k", f"-maxrate:v:{i}", f"{kbps * 11 // 10}k", f"-bufsize:v:{i}", f"{kbps * 2}k"]
+        cmd += [f"-maxrate:v:{i}", f"{kbps}k", f"-bufsize:v:{i}", f"{kbps * 2}k"]
         streams.append(f"v:{i}," + (f"a:{i}," if audio else "") + f"name:{q}")
         (directory / q).mkdir(parents=True, exist_ok=True)
     cmd += [
         "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main", "-pix_fmt", "yuv420p",
+        # Qualité constante plafonnée : une source légère reste légère, une source lourde est ramenée au plafond.
+        "-crf", "23",
         # Images clés toutes les 6 s et nulle part ailleurs : les segments tombent aux mêmes instants dans toutes les qualités.
         "-sc_threshold", "0", "-x264-params", "keyint=infinite",
         "-force_key_frames", f"expr:gte(t,n_forced*{SEGMENT_SECONDS})",
