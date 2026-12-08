@@ -218,7 +218,7 @@ def list_items(doc: str):
 
 
 def expand_lists(doc: str, base: int):
-    if re.search(r"^kind:\s*List\b", doc, re.M):
+    if re.search(r"^kind:\s*[\x22']?List\b", doc, re.M):
         for t, off in list_items(doc):
             yield from expand_lists(t, base + off)
     else:
@@ -379,12 +379,18 @@ def patch_containers(body: str):
 def r1_ingress(c: Ctx):
     for p, unit, base in k8s_units(c):  # Ingress documents and kustomize patches targeting an Ingress
         text = unit + "\n" + (patch_body(p, unit) if p.name.startswith("kustomization") and not patch_inline(unit) else "")  # patch files too
-        if re.search(r"^\s*kind:\s*Ingress\b", text, re.M):
+        if re.search(r"^\s*kind:\s*[\x22']?Ingress\b", text, re.M):
             for off, svc in backend_names(text):
                 if svc not in ("gateway", "spa"):
                     c.add("R1-ingress", p, base + text[: min(off, len(unit))].count("\n"), f"Ingress backend {svc}, only gateway and spa are allowed")
+            for path, val in json_patch_ops(patch_body(p, unit)) if p.name.startswith("kustomization") else ():  # a JSON patch that retargets a backend
+                v = textwrap.dedent(val).strip()
+                v = (f"service: {v}" if v.startswith("{") else f"service:\n  {v}") if path.endswith("/service") else val
+                for svc in [val.strip("\"' \n")] if path.endswith("/service/name") else [n for _, n in backend_names(v)]:
+                    if svc not in ("gateway", "spa"):
+                        c.add("R1-ingress", p, base, f"patch retargets an Ingress backend to {svc}, only gateway and spa are allowed")
     for p, unit, base in k8s_units(c):
-        if re.search(r"^kind:\s*Cluster\b", unit, re.M):  # kind-config.yaml maps host ports on purpose
+        if re.search(r"^kind:\s*[\x22']?Cluster\b", unit, re.M):  # kind-config.yaml maps host ports on purpose
             continue
         name = doc_name(unit)
         for i, line in enumerate(unit.splitlines()):
@@ -392,7 +398,7 @@ def r1_ingress(c: Ctx):
             if m and not (m.group(1) in ("hostPort", "LoadBalancer", "externalIPs") and name == "traefik"):
                 c.add("R1-ingress", p, base + i, f"{m.group(1).split(':')[0]} exposes a workload outside the Ingress")
     for p, doc, base in k8s_docs(c):
-        kind = re.search(r"^kind:\s*(\w+)", doc, re.M)
+        kind = re.search(r"^kind:\s*[\x22']?(\w+)", doc, re.M)
         if not kind:
             continue
         name = re.search(r"^  name:\s*(\S+)", doc, re.M)
@@ -1110,9 +1116,13 @@ def no_new_service(c: Ctx):
         if d.is_dir() and not d.name.startswith((".", "__")) and d.name not in SERVICE_DIRS:
             c.add("NO-NEW-SERVICE", d, 1, f"services/{d.name} is not an allowed service")
     for p, doc, base in k8s_docs(c):
-        kind = re.search(r"^kind:\s*(\w+)", doc, re.M)
+        kind = re.search(r"^kind:\s*[\x22']?(\w+)", doc, re.M)
         name = doc_name(doc)
-        if kind and kind.group(1) in ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod") and name not in WORKLOADS:
+        if p.name.startswith("kustomization"):  # its patches are judged below, each against its own target
+            continue
+        if kind and re.fullmatch(r"HelmRelease|HelmChartInflationGenerator", kind.group(1)):
+            c.add("NO-NEW-SERVICE", p, base, f"{kind.group(1)} {name} installs workloads that cannot be verified")
+        elif kind and kind.group(1) in ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod") and name not in WORKLOADS:
             c.add("NO-NEW-SERVICE", p, base, f"{kind.group(1)} {name} is not an allowed workload")
         elif kind and name in WORKLOADS:
             for n, nm in list_names(doc):
@@ -1121,14 +1131,21 @@ def no_new_service(c: Ctx):
     for p, unit, base in k8s_units(c):  # a kustomize patch that adds a container
         if not p.name.startswith("kustomization"):
             continue
-        t = re.search(r"target:[ \t]*\n((?:[ \t]+.*\n?)*)", unit)
+        t = re.search(r"^([ \t]*)(-[ \t]+)?target:[ \t]*\n((?:[ \t]+.*\n?)*)", unit, re.M)
+        own = ""  # the target's own keys: only the lines indented deeper than `target:`, not the patch beside it
+        for l in t.group(3).splitlines(True) if t else ():
+            if len(l) - len(l.lstrip()) <= len(t.group(1)) + len(t.group(2) or ""):
+                break
+            own += l
         for part in re.split(r"^---\s*$", patch_body(p, unit), flags=re.M):  # a patch file may hold several patches
-            tname = doc_name(t.group(1) if t else part)  # no `target:`: the patch names its own object
+            tname = doc_name(own) or doc_name(part)  # no `target:`: the patch names its own object
             for nm in patch_containers(part):
                 if nm not in WORKLOADS.get(tname, ()):
                     c.add("NO-NEW-SERVICE", p, base, f"patch adds container {nm} to {tname}")
     for p, doc, base in k8s_docs(c):  # a remote kustomize base cannot be checked here
         if p.name.startswith("kustomization"):
+            if re.search(r"^helmCharts:", doc, re.M):
+                c.add("NO-NEW-SERVICE", p, base, "kustomize helmCharts installs workloads that cannot be verified")
             for m in re.finditer(r"^(?:resources|bases|components):(.*(?:\n(?![A-Za-z]).*)*)", "\n".join(nocomment(x) for x in doc.splitlines()), re.M):
                 for r in re.finditer(r"\S*://\S*|\bgit@\S+|\b(?:github|gitlab|bitbucket)\.\w+/\S+", m.group(0)):
                     c.add("NO-NEW-SERVICE", p, base + m.string[: m.start() + r.start()].count("\n"), f"remote kustomize resource {r.group(0).strip(chr(34) + chr(39))} cannot be verified")
