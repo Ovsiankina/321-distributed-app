@@ -271,6 +271,9 @@ MUTATIONS = {
    sub(GMAIN, "app.include_router(metrics.router)", '@app.get("/api/v2/auth/{path:path}")\nasync def auth_any(path: str, request: Request):\n    return await forward_v2(request, upstream_base=config.auth_upstream_base(), path_prefix="/api/auth/", path_suffix=path, timeout_seconds=config.auth_timeout_seconds())\n\n\napp.include_router(metrics.router)'),
    sub(GMAIN, "from fastapi import FastAPI", "from fastapi import FastAPI, Request"),
    sub(GMAIN, "from . import metrics", "from . import config, metrics\nfrom .proxy import forward_v2")),
+ "CONTRACT: shadowed every v2 route by the 404 fallback moved to the top of v2.py": both(
+   lambda root: (lambda p: p.write_text(p.read_text()[:p.read_text().index('\n\n@router.api_route(\n    "/{path:path}"')] + "\n"))(root / V2),
+   sub(V2, '@router.post("/auth/register")', '@router.api_route(\n    "/{path:path}",\n    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],\n)\ndef unknown_v2(path: str):\n    raise HTTPException(status_code=404, detail="Route inconnue")\n\n\n@router.post("/auth/register")')),
  "CONTRACT: unspecified route mounted by imported name": lambda root: (
      add("services/gateway/app/routers/extra.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get(\"/admin/users\")\ndef users():\n    return []\n")(root),
      sub("services/gateway/app/main.py", "from .routers import fallback, v2", "from .routers import fallback, v2\nfrom .routers.extra import router as extra_router")(root),

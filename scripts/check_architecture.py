@@ -828,7 +828,17 @@ def _truth(t, env=None):
     if isinstance(t, ast.Constant):
         return bool(t.value)
     if isinstance(t, (ast.Name, ast.Attribute)):  # `NEEDS_JWT`, or `config.NEEDS_JWT` (a module constant of the Gateway)
-        return (env or {}).get(_name(t))
+        v = (env or {}).get(_name(t))
+        return None if v is None else bool(v)
+    if isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], (ast.In, ast.NotIn, ast.Eq, ast.NotEq)):  # `path not in PUBLIC`
+        a, b = (_val(x, env) for x in (t.left, t.comparators[0]))
+        if a is None or b is None:
+            return None
+        try:
+            r = a in b if isinstance(t.ops[0], (ast.In, ast.NotIn)) else a == b
+        except TypeError:
+            return None
+        return r if isinstance(t.ops[0], (ast.In, ast.Eq)) else not r
     if isinstance(t, ast.UnaryOp) and isinstance(t.op, ast.Not):
         v = _truth(t.operand, env)
         return None if v is None else not v
@@ -837,6 +847,21 @@ def _truth(t, env=None):
         if isinstance(t.op, ast.And):
             return False if False in vs else True if all(v is True for v in vs) else None
         return True if True in vs else False if all(v is False for v in vs) else None
+
+
+def _lit(n):
+    """Constant value of a literal: a scalar, or a set/list/tuple (`frozenset({...})` too) of literals. None when unknown."""
+    if isinstance(n, ast.Constant):
+        return n.value
+    if isinstance(n, ast.Call) and _name(n.func) in ("frozenset", "set", "tuple", "list") and len(n.args) == 1:
+        return _lit(n.args[0])
+    if isinstance(n, (ast.Set, ast.List, ast.Tuple)):
+        vs = [_lit(e) for e in n.elts]
+        return None if None in vs else frozenset(vs)
+
+
+def _val(n, env):
+    return (env or {}).get(_name(n)) if isinstance(n, (ast.Name, ast.Attribute)) else _lit(n)
 
 
 _CATCH = {"HTTPException", "Exception", "BaseException"}
@@ -961,7 +986,7 @@ def checks_jwt(fn, helpers=None, deps=(), seen=(), env=None) -> bool:
     helpers, a = helpers or {}, fn.args
     # module constants (`NEEDS_JWT = False`) and locals assigned once to a constant are truth values too, unless a parameter shadows them
     params = {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs]}
-    env = {**{k: t for k, v in helpers.items() if k not in params and isinstance(v, ast.expr) and (t := _truth(v)) is not None}, **(env or {})}
+    env = {**{k: t for k, v in helpers.items() if k not in params and isinstance(v, ast.expr) and (t := _truth(v) if _truth(v) is not None else _lit(v)) is not None}, **(env or {})}
     sets = {}
     for x in ast.walk(fn):
         for t in x.targets if isinstance(x, ast.Assign) else [x.target] if isinstance(x, (ast.AugAssign, ast.AnnAssign, ast.NamedExpr, ast.For)) else []:
@@ -1084,7 +1109,7 @@ def contract_openapi(c: Ctx):
         for r2 in routes:
             q, mm, ln2 = r2[0], r2[1], r2[3]
             seg = lambda s: s.split("/")  # only `{**}` (a `{x:path}` converter, last) spans several segments: `/x/{id}` leaves `/x/a/b` alone
-            if q in ("/api/{**}", "/api/v2/{**}"):  # the unknown-route 404 fallbacks answer what nothing else does: never a shadow
+            if q in ("/api/{**}", "/api/v2/{**}") and (r2[2], r2[6]) != (r[2], r[6]):  # a 404 fallback shadows only what its own router declares after it
                 continue
             if mm == m and q != path and (path, m) in spec_set and before(r2, r) and len(seg(q)) <= len(seg(path)) and all(
                     a in ("{}", "{**}") or a == b for a, b in zip(seg(q), seg(path))) and (len(seg(q)) == len(seg(path)) or seg(q)[-1] == "{**}"):
@@ -1094,7 +1119,10 @@ def contract_openapi(c: Ctx):
         r = next((x for x in routes if (x[0], x[1]) == (path, m)), None) or next(
             (x for x in sorted(routes, key=lambda x: -len(x[0])) if x[0].startswith("/api/v2/") and x[0].endswith("/{**}") and x[0] != "/api/v2/{**}"
          and x[1] == m and path.startswith(x[0][:-4])), None)
-        if r and not checks_jwt(r[4], helpers, r[5]):
+        # the catch-all's `{p:path}` parameter is the rest of the spec path: `path not in PUBLIC` is evaluated for it
+        pname = next((g.group(1) for d in r[4].decorator_list if isinstance(d, ast.Call) and d.args and isinstance(d.args[0], ast.Constant)
+                      and (g := re.search(r"\{(\w+):path\}", str(d.args[0].value)))), None) if r and r[0] != path else None
+        if r and not checks_jwt(r[4], helpers, r[5], env={pname: path[len(r[0]) - 4:]} if pname else None):
             c.add("CONTRACT-openapi", r[2], r[3], f"{m.upper()} {path} requires security in the spec but the handler never checks the JWT")
 
 

@@ -677,8 +677,26 @@ def test_contract_unknown_route_fallbacks_are_not_shadows_and_catch_alls_are_jud
                       "services/gateway/app/routers/v2.py": v2(**kw), "services/gateway/app/main.py": main}
     # the `/api/{path:path}` fallback is neither the handler of a secured spec path nor a shadow, even when included first
     bad_and_good(tmp_path, "CONTRACT-openapi", f(up="    return 1"), f(up="    require_jwt(request)\n    return 1"))
-    top = f'@router.api_route("/{{path:path}}", methods=["GET"])\ndef unknown_v2(path):\n{h404}\n\n'  # the v2 fallback, even first in its own router
-    assert check(tmp_path / "top", "CONTRACT-openapi", f(up="    require_jwt(request)\n    return 1", top=top)) == []
+    fb2 = f'@router.api_route("/{{path:path}}", methods=["GET"])\ndef unknown_v2(path):\n{h404}\n\n'
+    ok = "    require_jwt(request)\n    return 1"
+    # the v2 fallback shadows what its own router declares after it, and nothing when it is last
+    first = f(up=ok, top=fb2)
+    last = {**first, "services/gateway/app/routers/v2.py": v2(up=ok) + "\n\n" + fb2.replace("def unknown_v2", "def unknown_v2")}
+    bad_and_good(tmp_path / "own", "CONTRACT-openapi", first, last)
+
+
+def test_contract_catch_all_gate_evaluated_for_the_spec_path(tmp_path):
+    spec = "paths:\n  /api/v2/auth/me:\n    get:\n      security:\n        - bearer: []\n"
+    py = ('PUBLIC = frozenset({"register", "login"})\nrouter = APIRouter(prefix="/api/v2")\n\n'
+          'def fwd(p, request, *, secure):\n    return require_jwt(request) if secure else None\n\n'
+          '@router.api_route("/auth/{path:path}", methods=["GET"])\nasync def a(path, request):\n    return fwd(path, request, secure={gate})\n')
+    f = lambda gate: {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/routers/v2.py": py.replace("{gate}", gate)}
+    assert check(tmp_path, "CONTRACT-openapi", f("path not in PUBLIC")) == []
+    assert check(tmp_path / "eq", "CONTRACT-openapi", f('path != "login"')) == []
+    assert check(tmp_path / "unknown", "CONTRACT-openapi", f("path not in other()"))
+    assert check(tmp_path / "public", "CONTRACT-openapi", f('path in PUBLIC'))
+    assert check(tmp_path / "me", "CONTRACT-openapi", f('path == "me"')) == []
+    assert check(tmp_path / "off", "CONTRACT-openapi", f('path == "login"'))
 
 
 def test_contract_single_segment_param_does_not_shadow_deeper_spec_route(tmp_path):
