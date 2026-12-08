@@ -486,7 +486,7 @@ def r4_one_owner(c: Ctx):
     for p, doc, base in k8s_docs(c, roots=("k8s",)):
         if "/config/" in "/" + p.relative_to(c.root).as_posix() or p.name.startswith("kustomization"):
             continue
-        if re.search(r"^kind:\s*NetworkPolicy\b", doc, re.M):  # selects a DB pod, does not consume it
+        if re.search(r'''^kind:\s*["']?NetworkPolicy\b''', doc, re.M):  # selects a DB pod, does not consume it
             continue
         owner = re.sub(r"-db$", "", doc_name(doc) or p.stem)
         for i, line in enumerate(doc.splitlines()):
