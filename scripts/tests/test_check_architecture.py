@@ -456,6 +456,13 @@ def test_r6_split_prefix_outside_gateway(tmp_path):
     )
 
 
+def test_r6_prefix_under_api_is_not_v2(tmp_path):
+    mount = lambda pre: {"services/catalog/app/r.py": f'r = APIRouter(prefix="{pre}")\n\n@r.get("/x")\ndef f(): ...\n',
+                         "services/catalog/app/main.py": "from .r import r\napp.include_router(r, prefix=\"/api\")\n"}
+    bad_and_good(tmp_path, "R6-v2-in-gateway", mount("/v2"), mount("/catalog"))
+    assert check(tmp_path / "v2", "R6-v2-in-gateway", {"services/catalog/app/main.py": 'app.include_router(r, prefix="/api/v2")\n'})
+
+
 def test_contract_secured_operation_needs_jwt(tmp_path):
     spec = "paths:\n  /api/v2/auth/me:\n    get:\n      security:\n        - bearer: []\n"
     py = 'router = APIRouter(prefix="/api/v2")\n\n@router.get("/auth/me")\nasync def me(request):\n    {body}\n'
@@ -465,6 +472,16 @@ def test_contract_secured_operation_needs_jwt(tmp_path):
     bad_and_good(tmp_path, "CONTRACT-openapi", bad, good)
     assert check(tmp_path / "unknown", "CONTRACT-openapi", {k: v for k, v in good.items() if "proxy" not in k}), "unknown helper must not count as checking"
     assert check(tmp_path / "direct", "CONTRACT-openapi", {**good, "services/gateway/app/routers/v2.py": py.format(body="require_jwt(request)")}) == []
+
+
+def test_contract_depends_require_jwt_and_mounted_prefix(tmp_path):
+    spec = "paths:\n  /api/v2/auth/me:\n    get:\n      security:\n        - bearer: []\n"
+    py = ('router = APIRouter()\n\n@router.get("/auth/me"{dep})\nasync def me(request, identity: dict = {default}):\n    return 1\n')
+    main = 'app.include_router(v2.router, prefix="/api/v2")\n'
+    f = lambda **kw: {"docs/api/gateway.openapi.yaml": spec, "services/gateway/app/main.py": main,
+                      "services/gateway/app/routers/v2.py": py.format(**kw)}
+    bad_and_good(tmp_path, "CONTRACT-openapi", f(dep="", default="None"), f(dep="", default="Depends(require_jwt)"))
+    assert check(tmp_path / "dep", "CONTRACT-openapi", f(dep=", dependencies=[Depends(require_jwt)]", default="None")) == []
 
 
 def test_r8_root_level_package(tmp_path):
@@ -660,6 +677,15 @@ def test_r7_whitelist_has_no_identity_header(tmp_path):
         {"services/gateway/app/proxy.py": '_V2_HEADERS = ("authorization", "range")\nh["x-user-id"] = 1\n'},
     )
     assert check(tmp_path / "ch", "R7-identity", {"services/gateway/app/proxy.py": '_V2_HEADERS = ("X-Channel-Id",)\n'})
+
+
+def test_r7_deny_list_may_name_identity_headers(tmp_path):
+    bad_and_good(
+        tmp_path, "R7-identity",
+        {"services/gateway/app/proxy.py": '_FORWARDED = ("authorization", "x-user-id")\n'},
+        {"services/gateway/app/proxy.py": '_STRIP = ("x-user-id", "x-channel-id")\n_HOP_BY_HOP = frozenset({"connection", "x-user-id"})\n'
+                                          'h.update([("x-user-id", "1")])\n'},
+    )
 
 
 def test_r9_dockerfiles(tmp_path):
