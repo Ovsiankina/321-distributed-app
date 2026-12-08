@@ -108,7 +108,7 @@ def r1_client(c: Ctx):
                 c.add("R1-client", p, i, "SPA calls a non-/api/v2 path")
             if re.search(r"""['"`]//[\w$-]""", line) or re.search(r":800[0-3]\b", line) or re.search(
                 # a bare scheme or `}//` followed by a host that is not location.host: the origin is built in code
-                r"""['"`](?:(?:https?|wss?):)?//['"`](?!\s*\+\s*location\.host)|\}//\$\{(?!location\.host)""", line
+                r"""['"`](?:(?:https?|wss?):)?//['"`]\s*\+(?!\s*location\.host)|\}//\$\{(?!location\.host)""", line
             ) or any(
                 # shortcut: a link kept in a variable is allowed; a loaded one is caught by loader or host; vitest files may name localhost
                 not m.group(1).startswith(("www.w3.org/", "${location.")) and (

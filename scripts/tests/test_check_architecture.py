@@ -869,3 +869,11 @@ def test_no_new_service_patching_existing_container_is_allowed(tmp_path):
         {"deploy/kind/kustomization.yaml": kust.format(c="recommender")},
         {"deploy/kind/kustomization.yaml": kust.format(c="catalog")},
     )
+
+
+def test_r1_client_slash_string_ops_are_not_an_origin(tmp_path):
+    bad_and_good(
+        tmp_path, "R1-client",
+        {"frontend/src/a.ts": "export const u = (h: string) => fetch(location.protocol + '//' + h)"},
+        {"frontend/src/a.ts": "export const clean = (p: string) => p.replace('//', '/').split('//')"},
+    )
