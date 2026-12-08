@@ -10,7 +10,7 @@ Contrat : [`docs/API_GATEWAY.md`](../../docs/API_GATEWAY.md), [`docs/api/gateway
 |-------|----------------|
 | `GET /health` | `{"status":"ok","service":"gateway"}` |
 | `GET /metrics` | Métriques Prometheus de la Gateway (voir [Métriques](#métriques)) |
-| `/api/v2/auth/*`, `/api/v2/catalog/*`, `/api/v2/stream/*` | Proxy v2 (`forward_v2`, corps en flux, `X-Forwarded-Prefix`) |
+| `/api/v2/auth/*`, `/api/v2/catalog/*`, `/api/v2/stream/{id}/master.m3u8`, `/api/v2/stream/{id}/{qualité}/{fichier}` | Proxy v2 (`forward_v2`, corps en flux, `X-Forwarded-Prefix`) |
 | `POST /api/v2/upload/videos` | JWT vérifié, en-têtes `X-User-Id` / `X-Channel-Id` vers Média (403 si pas créateur) |
 | Autre `/api/*` (dont la v1, retirée) | **404** `Route inconnue` |
 
