@@ -378,6 +378,7 @@ def test_r1_client_nginx_proxy_pass(tmp_path):
 @pytest.mark.parametrize("code", [
     "import http.client\n", "from http import client\n", "import urllib\n", "import urllib.request\n",
     "import socket\nsocket.socket()\n", "import httpx\n", "import requests\n", "import aiohttp\n",
+    "import urllib3\n", "import importlib\nimportlib.import_module('httpx')\n", "__import__('requests')\n",
 ])
 def test_r2_forbidden_imports(tmp_path, code):
     bad_and_good(
@@ -395,6 +396,14 @@ def test_r4_db_host_belongs_to_its_service(tmp_path):
         {"k8s/apps/catalog.yaml": cat.format(h="auth-db")},
         {"k8s/apps/catalog.yaml": cat.format(h="catalog-db")},
     )
+
+
+def test_r4_compose_other_service_dir_and_dsn(tmp_path):
+    comp = "services/auth/docker-compose.yml"
+    for i, bad in enumerate(["    volumes:\n      - ../upload/data:/v:ro\n", "    environment:\n      DSN: mariadb://catalog:x@host.docker.internal:3306/catalog\n"]):
+        assert check(tmp_path / f"bad{i}", "R4-one-owner", {comp: bad})
+    ok = "    volumes:\n      - ./data:/v\n      - ../auth/data:/w\n    environment:\n      DSN: mariadb://auth@auth-db:3306/auth\n"
+    assert check(tmp_path / "ok", "R4-one-owner", {comp: ok}) == []
 
 
 def test_r4_network_policy_is_not_a_consumer(tmp_path):
@@ -713,6 +722,22 @@ def test_r8_requirements_option_lines_are_not_package_sources(tmp_path):
         {req: "--index-url https://pypi.org/simple\n--extra-index-url https://pypi.org/simple\nidna>=3.7\n"},
     )
     assert check(tmp_path / "e", "R8-no-shared-code", {req: "-e git+https://example.org/x.git#egg=x\n"})
+
+
+@pytest.mark.parametrize("files", [
+    {"services/auth/requirements.txt": "--find-links https://github.com/x/y/releases\n"},
+    {"services/auth/requirements.txt": "-f ./wheels\n"},
+    {"services/auth/requirements.txt": "--extra-index-url https://pkgs.example.org/simple\n"},
+    {"services/auth/Dockerfile": "RUN pip install git+https://github.com/x/y@v1\n"},
+    {"services/auth/Dockerfile": "RUN pip install --extra-index-url https://pkgs.example.org/simple x\n"},
+])
+def test_r8_other_package_sources(tmp_path, files):
+    req = "services/auth/requirements.txt"
+    good = {req: "--extra-index-url https://pypi.org/simple\n--trusted-host pypi.org\n-i https://pypi.org/simple\n"
+                 "-c https://raw.githubusercontent.com/x/c/main/c.txt\n-r requirements.txt\n"
+                 "idna==3.7 \\\n    --hash=sha256:82fe  # profile: prod\n# local file: see README\n",
+            "services/auth/Dockerfile": "RUN pip install --no-cache-dir -r requirements.txt\nHEALTHCHECK CMD curl http://localhost:8001/health\n"}
+    bad_and_good(tmp_path, "R8-no-shared-code", files, good)
 
 
 def test_no_new_service_patching_existing_container_is_allowed(tmp_path):

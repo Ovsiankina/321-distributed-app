@@ -9,12 +9,13 @@ import ast
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 SKIP_DIRS = {".git", "node_modules", ".claude", ".venv", "venv", "__pycache__", "dist"}
 PORT_OWNER = {"8000": "gateway", "8001": "auth", "8002": "catalog", "8003": "upload"}
 ALIAS = {"media": "upload"}  # k8s calls the upload service "media"
 SERVICES = ["auth", "catalog", "gateway", "media", "upload"]
-HTTP_TOP = {"httpx", "requests", "aiohttp", "urllib"}  # `http.client` is matched separately
+HTTP_TOP = {"httpx", "requests", "aiohttp", "urllib", "urllib3"}  # `http.client` is matched separately
 SERVICE_DIRS = {"auth", "catalog", "gateway", "rabbitmq", "upload"}
 # workload name -> its allowed container names (`containers` and `initContainers`)
 WORKLOADS = {
@@ -215,6 +216,10 @@ def r2_no_http(c: Ctx):
             for ln, mod in imported_modules(tree):
                 if bad_http(mod):
                     c.add("R2-no-http", p, ln, f"{svc} imports HTTP client {mod}")
+            for n in ast.walk(tree):  # importlib.import_module("httpx"), __import__("requests")
+                if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) in ("import_module", "__import__") and (
+                        n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str) and bad_http(n.args[0].value)):
+                    c.add("R2-no-http", p, n.lineno, f"{svc} loads HTTP client {n.args[0].value} dynamically")
             smods, sctors, svars = set(), set(), set()  # `import socket as so`, `from socket import socket`, `s = socket()`
             for n in ast.walk(tree):
                 if isinstance(n, ast.Import):
@@ -292,6 +297,15 @@ def r4_one_owner(c: Ctx):
     vols: dict[str, tuple[str, Path]] = {}
     for p in c.files("services/*/docker-compose*.yml"):
         svc = c.service_of(p)
+        theirs = set(SERVICES) - {svc} - {k for k, v in ALIAS.items() if v == svc}
+        for i, line in c.lines(p):
+            code = nocomment(line)
+            for m in re.finditer(r"(?:\.\./)+(?:services/)?(\w+)/", code):  # bind mount of another service's directory
+                if m.group(1) in SERVICE_DIRS - {svc}:
+                    c.add("R4-one-owner", p, i, f"{svc} mounts the directory of {m.group(1)}")
+            for m in re.finditer(r"://(\w+)(?::[^@\s]*)?@[^/\s]+/(\w+)", code):  # DSN naming another service's DB user or database
+                if {m.group(1), m.group(2)} & theirs:
+                    c.add("R4-one-owner", p, i, f"{svc} DSN names the database of another service: {m.group(0)}")
         text = p.read_text()
         m = re.search(r"^volumes:\s*\n((?:[ \t]+.*\n?|\n)*)", text, re.M)
         if not m:
@@ -350,6 +364,18 @@ def r8_no_shared_code(c: Ctx):
         for i, line in c.lines(p):
             if not re.match(r"\s*-(?!e\b|-editable\b)", line) and re.search(r"git\+|https?://", nocomment(line)):
                 c.add("R8-no-shared-code", p, i, f"requirement installed from a URL: {line.strip()}")
+    pypi = ("pypi.org", "files.pythonhosted.org")
+    src = r"\s*(?:-f|--find-links|--extra-index-url|--index-url|-i)[\s=]+(\S+)"
+    for p in c.files("services/*/requirements*.txt"):  # a package source other than PyPI is shared code
+        for i, line in c.lines(p):
+            m = re.match(src, nocomment(line))
+            if m and urlparse(m.group(1)).hostname not in pypi:
+                c.add("R8-no-shared-code", p, i, f"package source other than PyPI: {line.strip()}")
+    for p in c.files("services/*/Dockerfile*"):  # a VCS URL or a private index in an image
+        for i, line in c.lines(p):
+            code = nocomment(line)
+            if "pip" in code and (re.search(r"\+https?://|\bgit\+", code) or any(urlparse(u).hostname not in pypi for u in re.findall(r"https?://[^\s\"']+", code))):
+                c.add("R8-no-shared-code", p, i, f"pip installs from outside PyPI: {line.strip()}")
     pkgs: dict[str, list[str]] = {}
     for d in c.files("services/*/*/__init__.py"):
         pkgs.setdefault(d.parent.name, []).append(c.service_of(d))
