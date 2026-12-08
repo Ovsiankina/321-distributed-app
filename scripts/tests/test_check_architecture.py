@@ -519,6 +519,8 @@ R6_LEGIT = {
     "versioned internal router": {"services/catalog/app/c.py": 'v = APIRouter(prefix="/api/catalog/v2")\n\n@v.get("/ping")\ndef f(): ...\n'},
     "gateway /v2 router under /api": {"services/gateway/app/routers/v2.py": 'router = APIRouter(prefix="/v2")\n\n@router.get("/x")\ndef f(): ...\n',
                                       "services/gateway/app/main.py": 'from .routers import v2\napp.include_router(v2.router, prefix="/api")\n'},
+    "default header value /api/v2": {"services/catalog/app/c.py": 'def f(request):\n    return request.headers.get("x-forwarded-prefix", "/api/v2")\n'},
+    "public /api/v2 link in a call": {"services/catalog/app/links.py": 'def links(i):\n    return dict(stream_url=f"/api/v2/stream/{i}")\n'},
 }
 
 
@@ -539,12 +541,24 @@ JWT_CASES = {
     "dependency wrapping require_jwt": dict(pre="def cur(request):\n    return require_jwt(request)", sig=", i: dict = Depends(cur)"),
     "called nested def": dict(body="    def chk():\n        require_jwt(request)\n    chk()\n    return 1"),
     "try that re-raises": dict(body="    try:\n        require_jwt(request)\n    except HTTPException:\n        raise\n    return 1"),
+    "except that returns an error response": dict(body="    try:\n        require_jwt(request)\n    except HTTPException:\n        return JSONResponse(status_code=401, content={})\n    return 1"),
+    "class dependency instance": dict(pre="class Guard:\n    def __call__(self, request):\n        return require_jwt(request)", sig=", i: dict = Depends(Guard())"),
+    "module-level guard instance": dict(pre="class Guard:\n    def __call__(self, request):\n        return require_jwt(request)\nguard = Guard()", sig=", i: dict = Depends(guard)"),
+    "dependency of a dependency": dict(pre="def creator(i: dict = Depends(require_jwt)):\n    return i", sig=", i: dict = Depends(creator)"),
+    "helper flag of any name, true": dict(pre="def fwd(r, secure):\n    return require_jwt(r) if secure else None", body="    return fwd(request, secure=True)"),
+    "helper flag defaulting to true": dict(pre="def fwd(r, strict=True):\n    return require_jwt(r) if strict else None", body="    return fwd(request)"),
 }
 JWT_BAD = {
     "unused nested def": dict(body="    def _u(i: dict = Depends(require_jwt)):\n        return i\n    return 1"),
     "swallowed 401": dict(body="    try:\n        require_jwt(request)\n    except HTTPException:\n        pass\n    return 1"),
     "dead branch": dict(body="    if needs and False:\n        require_jwt(request)\n    return 1"),
     "constant-false if": dict(body="    if False:\n        require_jwt(request)\n    return 1"),
+    "helper flag of any name, false": dict(pre="def fwd(r, secure):\n    return require_jwt(r) if secure else None", body="    return fwd(request, secure=False)"),
+    "helper flag defaulting to false": dict(pre="def fwd(r, strict=False):\n    return require_jwt(r) if strict else None", body="    return fwd(request)"),
+    "suppress(HTTPException)": dict(pre="import contextlib", body="    with contextlib.suppress(HTTPException):\n        require_jwt(request)\n    return 1"),
+    "after the return": dict(body="    return 1\n    require_jwt(request)"),
+    "except that forwards": dict(pre="async def fwd(r): ...", body="    try:\n        require_jwt(request)\n    except HTTPException:\n        return await fwd(request)\n    return 1"),
+    "except that continues": dict(body="    try:\n        require_jwt(request)\n    except HTTPException:\n        log()\n    return 1"),
 }
 
 
@@ -562,6 +576,36 @@ def test_contract_jwt_dependency_forms_count(tmp_path, kw):
 @pytest.mark.parametrize("kw", JWT_BAD.values(), ids=JWT_BAD)
 def test_contract_jwt_that_cannot_run_does_not_count(tmp_path, kw):
     assert check(tmp_path, "CONTRACT-openapi", jwt_files(**kw))
+
+
+GW_ROUTES = {
+    "on app in main.py": {"services/gateway/app/main.py": '@app.get("/api/v2/admin")\ndef f(): ...\n'},
+    "router in a module outside routers/": {"services/gateway/app/admin.py": 'r = APIRouter(prefix="/api/v2")\n\n@r.get("/admin")\ndef f(): ...\n',
+                                           "services/gateway/app/main.py": "from . import admin\napp.include_router(admin.r)\n"},
+    "add_api_route": {"services/gateway/app/main.py": 'def f(): ...\napp.add_api_route("/api/v2/admin", f)\n'},
+    "methods in a constant": {"services/gateway/app/main.py": 'M = ["GET"]\n\n@app.api_route("/api/v2/admin", methods=M)\ndef f(): ...\n'},
+}
+
+
+@pytest.mark.parametrize("files", GW_ROUTES.values(), ids=GW_ROUTES)
+def test_contract_gateway_route_anywhere_must_be_in_spec(tmp_path, files):
+    spec = {"docs/api/gateway.openapi.yaml": "paths:\n  /api/v2/x:\n    get:\n      x: 1\n"}
+    assert check(tmp_path, "CONTRACT-openapi", {**spec, **files})
+    spec = {"docs/api/gateway.openapi.yaml": "paths:\n  /api/v2/admin:\n    get:\n      x: 1\n"}
+    assert check(tmp_path / "ok", "CONTRACT-openapi", {**spec, **files}) == []
+
+
+R6_BAD = {
+    "methods in a constant": 'M = ["GET"]\nv = APIRouter(prefix="/api")\n\n@v.api_route("/v2/x", methods=M)\ndef f(): ...\n',
+    "add_api_route": 'v = APIRouter(prefix="/api")\ndef f(): ...\nv.add_api_route("/v2/x", f)\n',
+    "str.format prefix": 'v = APIRouter(prefix="/api/{}/x".format("v2"))\n\n@v.get("/y")\ndef f(): ...\n',
+    "function-local prefix": 'r = APIRouter()\n\n@r.get("/x")\ndef f(): ...\n\ndef mount(app):\n    base = "/api/v2"\n    app.include_router(r, prefix=base)\n',
+}
+
+
+@pytest.mark.parametrize("py", R6_BAD.values(), ids=R6_BAD)
+def test_r6_v2_declared_by_any_route_form(tmp_path, py):
+    assert check(tmp_path, "R6-v2-in-gateway", {"services/catalog/app/c.py": py})
 
 
 def test_contract_router_mounted_by_alias_and_constant(tmp_path):

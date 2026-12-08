@@ -31,6 +31,12 @@ def add(rel, text):
     return f
 
 
+both = lambda *fs: (lambda root: [f(root) for f in fs])
+V2, GMAIN = "services/gateway/app/routers/v2.py", "services/gateway/app/main.py"
+CATR, CMAIN = "services/catalog/app/routers/catalog.py", "services/catalog/app/main.py"
+HELPER = "    identity = require_jwt(request) if needs_jwt else None\n"
+CATCH_ALL = '@router.api_route("/catalog/{path:path}"'
+
 MUTATIONS = {
  "R1 ingress: /stream routed straight to media": add("k8s/ingress/ingress.yaml",
    "          - path: /stream\n            pathType: Prefix\n            backend:\n              service:\n                name: media\n                port:\n                  number: 8003\n"),
@@ -124,6 +130,17 @@ MUTATIONS = {
      add("services/gateway/app/routers/legacy.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get(\"/catalog/videos\")\ndef videos():\n    return []\n")(root),
      sub("services/gateway/app/main.py", "from .routers import fallback, v2", "from .routers import fallback, legacy, v2")(root),
      sub("services/gateway/app/main.py", "app.include_router(v2.router)", "app.include_router(v2.router)\napp.include_router(legacy.router, prefix=\"/api\")")(root)),
+ "R6: service declares v2 with a split prefix, methods in a constant": both(
+   add(CATR, '\n\nM = ["GET"]\nv2 = APIRouter(prefix="/api")\n\n\n@v2.api_route("/v2/catalog/extra", methods=M)\ndef extra():\n    return {}\n'),
+   sub(CMAIN, "app.include_router(catalog.router)", "app.include_router(catalog.router)\napp.include_router(catalog.v2)")),
+ "R6: service declares v2 with a split prefix, via add_api_route": both(
+   add(CATR, '\n\nv2 = APIRouter(prefix="/api")\n\n\ndef extra():\n    return {}\n\n\nv2.add_api_route("/v2/catalog/extra", extra)\n'),
+   sub(CMAIN, "app.include_router(catalog.router)", "app.include_router(catalog.router)\napp.include_router(catalog.v2)")),
+ "R6: service mounts a router under a function-local prefix variable": both(
+   add(CATR, '\n\nextra_router = APIRouter()\n\n\n@extra_router.get("/extra")\ndef extra():\n    return {}\n'),
+   sub(CMAIN, "app.include_router(catalog.router)", 'app.include_router(catalog.router)\n\n\ndef _mount():\n    base = "/api/v2/catalog"\n    app.include_router(catalog.extra_router, prefix=base)\n\n\n_mount()')),
+ "R6: service declares v2 through a str.format prefix": add(CATR, '\n\nv2 = APIRouter(prefix="/api/{}/catalog".format("v2"))\n\n\n@v2.get("/extra")\ndef extra():\n    return {}\n'),
+ "R6: Gateway v1 route via app.add_api_route": add(GMAIN, '\n\ndef v1_videos():\n    return []\n\n\napp.add_api_route("/api/catalog/videos", v1_videos)\n'),
  "R7: Gateway forwards every client header": sub("services/gateway/app/proxy.py", "    headers = {\n        name: request.headers[name] for name in _V2_HEADERS if name in request.headers\n    }", "    headers = dict(request.headers)"),
  "R7: Gateway whitelists x-user-id": sub("services/gateway/app/proxy.py", '    "authorization",\n', '    "authorization",\n    "x-user-id",\n    "x-channel-id",\n'),
  "R7: Gateway whitelists x-user-id in a second tuple": lambda root: (
@@ -154,6 +171,15 @@ MUTATIONS = {
      sub("services/gateway/app/routers/v2.py", 'return await _forward_auth("favorites", request, needs_jwt=True)', 'return await forward_v2(request, upstream_base=config.auth_upstream_base(), path_prefix="/api/auth/", path_suffix="favorites", timeout_seconds=config.auth_timeout_seconds(), needs_jwt=True)')(root)),
  "R7: Gateway helper calls require_jwt but swallows the 401": sub("services/gateway/app/routers/v2.py", "    identity = require_jwt(request) if needs_jwt else None\n", "    try:\n        identity = require_jwt(request) if needs_jwt else None\n    except HTTPException:\n        identity = None\n"),
  "R7: Gateway helper checks the JWT only in a dead branch": sub("services/gateway/app/routers/v2.py", "identity = require_jwt(request) if needs_jwt else None", "identity = require_jwt(request) if needs_jwt and False else None"),
+ "R7: Gateway helper gate flag renamed, /auth/me passes it false": both(
+   lambda root: (root / V2).write_text((root / V2).read_text().replace("needs_jwt", "secure")),
+   sub(V2, '_forward_auth("me", request, secure=True)', '_forward_auth("me", request, secure=False)')),
+ "R7: Gateway helper 401 swallowed by contextlib.suppress": both(
+   sub(V2, "from fastapi import", "import contextlib\n\nfrom fastapi import"),
+   sub(V2, HELPER, "    identity = None\n    with contextlib.suppress(HTTPException):\n        identity = require_jwt(request) if needs_jwt else None\n")),
+ "R7: Gateway helper calls require_jwt only after the return": sub(V2, '    return await _forward_auth("me", request, needs_jwt=True)', '    return await _forward_auth("me", request, needs_jwt=False)\n    require_jwt(request)'),
+ "R7: Gateway helper catches the 401 and forwards anonymously": sub(V2, HELPER,
+   '    try:\n        identity = require_jwt(request) if needs_jwt else None\n    except HTTPException:\n        return await forward_v2(request, upstream_base=config.auth_upstream_base(), path_prefix="/api/auth/", path_suffix=path, timeout_seconds=config.auth_timeout_seconds())\n'),
  "R7: Gateway drops the JWT check, left in an unused nested def": lambda root: (
      sub("services/gateway/app/routers/v2.py", "from fastapi import APIRouter, HTTPException, Request", "from fastapi import APIRouter, Depends, HTTPException, Request")(root),
      sub("services/gateway/app/routers/v2.py", 'async def auth_me_v2(request: Request):\n    return await _forward_auth("me", request, needs_jwt=True)', 'async def auth_me_v2(request: Request):\n    def _unused(identity: dict = Depends(require_jwt)):\n        return identity\n    return await _forward_auth("me", request, needs_jwt=False)')(root)),
@@ -161,6 +187,12 @@ MUTATIONS = {
      add("services/gateway/app/routers/extra.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get(\"/admin/users\")\ndef users():\n    return []\n")(root),
      sub("services/gateway/app/main.py", "from .routers import fallback, v2", "from .routers import fallback, v2\nfrom .routers.extra import router as extra_router")(root),
      sub("services/gateway/app/main.py", "app.include_router(v2.router)", "app.include_router(v2.router)\napp.include_router(extra_router, prefix=\"/api/v2\")")(root)),
+ "CONTRACT: unspecified route declared on app in the Gateway main.py": add(GMAIN, '\n\n@app.get("/api/v2/admin/users")\ndef admin_users():\n    return []\n'),
+ "CONTRACT: unspecified route in a Gateway module outside routers/": both(
+   add("services/gateway/app/admin.py", 'from fastapi import APIRouter\n\nrouter = APIRouter(prefix="/api/v2")\n\n\n@router.get("/admin/users")\ndef users():\n    return []\n'),
+   sub(GMAIN, "app.include_router(v2.router)", "from . import admin\napp.include_router(admin.router)\napp.include_router(v2.router)")),
+ "CONTRACT: unspecified route via router.add_api_route": sub(V2, CATCH_ALL, 'def admin_users():\n    return []\n\n\nrouter.add_api_route("/admin/users", admin_users, methods=["GET"])\n\n\n' + CATCH_ALL),
+ "CONTRACT: unspecified route with methods in a constant": sub(V2, CATCH_ALL, '_READ = ["GET"]\n\n\n@router.api_route("/admin/users", methods=_READ)\ndef admin_users():\n    return []\n\n\n' + CATCH_ALL),
  "R8: both services import a shared root package": lambda root: (add("common321/__init__.py", "X = 1\n")(root), add("services/auth/app/shared.py", "import common321\n")(root), add("services/catalog/app/shared.py", "import common321\n")(root)),
  "R8: two services import a shared lib kept under libs/": lambda root: (add("libs/stream321_common/stream321_common/__init__.py", "def envelope(kind, data):\n    return {'type': kind, 'data': data}\n")(root), add("services/auth/requirements.txt", "-e ../../libs/stream321_common\n")(root), add("services/catalog/requirements.txt", "-e ../../libs/stream321_common\n")(root), add("services/auth/app/shared.py", "from stream321_common import envelope  # noqa\n")(root), add("services/catalog/app/shared.py", "from stream321_common import envelope  # noqa\n")(root)),
  "R8: shared lib installed from a git URL": lambda root: (
