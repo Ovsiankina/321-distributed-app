@@ -305,6 +305,9 @@ def r4_one_owner(c: Ctx):
 
 def r6_v2_in_gateway(c: Ctx):
     files = [p for p in c.files(*APP_DIRS, skip_tests=True) if c.service_of(p) != "gateway"]
+    v2_services = {c.service_of(p) for p in files for n in ast.walk(c.py_ast(p) or ast.Module([], []))  # services with a router under /v2
+                   if isinstance(n, ast.Call) for k in n.keywords
+                   if k.arg == "prefix" and str(getattr(k.value, "value", "")).startswith("/v2")}
     for p in files:
         tree = c.py_ast(p)
         if not tree:
@@ -321,7 +324,8 @@ def r6_v2_in_gateway(c: Ctx):
                 for k in n.keywords:
                     v = consts.get(k.value.id) if isinstance(k.value, ast.Name) else getattr(k.value, "value", None)
                     if k.arg == "prefix" and isinstance(v, str) and (
-                            v.startswith("/v2") or (v.startswith("/api") and getattr(n.func, "attr", "") == "include_router")):
+                            v.startswith("/v2") or (getattr(n.func, "attr", "") == "include_router" and (
+                                v.startswith("/api/v2") or (v.rstrip("/") == "/api" and c.service_of(p) in v2_services)))):
                         c.add("R6-v2-in-gateway", p, n.lineno, f"prefix {v!r} builds /api/v2 outside services/gateway")
     for path, m, p, ln, _ in routes_in(c, files):  # router prefix + path, e.g. "/api" + "/v2/x"
         if path.startswith("/api/v2"):
@@ -382,6 +386,15 @@ def str_consts(tree):
 
 def routes_in(c: Ctx, files):
     routes = []  # (path, method, file, line, handler)
+    mounts = {}  # (service, module) -> prefix given to include_router(module.router, prefix=...)
+    # shortcut: only `include_router(<module>.router, prefix="<literal>")` is resolved, not aliases or constants
+    for q in c.files(*APP_DIRS, skip_tests=True):
+        for n in ast.walk(c.py_ast(q) or ast.Module([], [])):
+            if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "include_router" and n.args and isinstance(n.args[0], ast.Attribute) \
+                    and isinstance(n.args[0].value, ast.Name):
+                for k in n.keywords:
+                    if k.arg == "prefix" and isinstance(getattr(k.value, "value", None), str):
+                        mounts[(c.service_of(q), n.args[0].value.id)] = k.value.value
     for p in files:
         tree = c.py_ast(p)
         if not tree:
@@ -414,7 +427,7 @@ def routes_in(c: Ctx, files):
                     methods = [attr]
                 else:
                     continue
-                full = prefixes.get(d.func.value.id, "") + val(d.args[0])
+                full = mounts.get((c.service_of(p), p.stem), "") + prefixes.get(d.func.value.id, "") + val(d.args[0])
                 for m in methods:
                     routes.append((norm(full), m, p, d.lineno, n))
     return routes
@@ -430,6 +443,9 @@ def checks_jwt(fn, helpers=None) -> bool:
         if isinstance(n, ast.Call):
             f = n.func
             if (isinstance(f, ast.Name) and f.id == "require_jwt") or (isinstance(f, ast.Attribute) and f.attr == "require_jwt"):
+                return True
+            if (getattr(f, "id", None) or getattr(f, "attr", None)) == "Depends" and any(  # Depends(require_jwt), as default or in dependencies=[...]
+                    (getattr(a, "id", None) or getattr(a, "attr", None)) == "require_jwt" for a in n.args):
                 return True
             if any(k.arg == "needs_jwt" and isinstance(k.value, ast.Constant) and k.value.value is True for k in n.keywords):
                 h = (helpers or {}).get(f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else "")
@@ -654,11 +670,24 @@ def r7_identity(c: Ctx):
         for i, line in c.lines(p):
             if re.search(r"dict\(\s*request\.headers|\*\*\s*request\.headers|request\.headers\.(items|raw|keys|multi_items|copy)\b", line):
                 c.add("R7-identity", p, i, "gateway forwards client headers wholesale")
-        for n in ast.walk(c.py_ast(p) or ast.Module([], [])):  # the whitelist must not relay a client-supplied identity
-            if isinstance(n, (ast.Tuple, ast.List, ast.Set)):  # whatever its name: a literal collection is a forward list
-                for k in n.elts:
-                    if isinstance(k, ast.Constant) and isinstance(k.value, str) and re.match(r"x-(user-.*|channel-id)$", k.value, re.I):
-                        c.add("R7-identity", p, k.lineno, f"{k.value!r} in a header list: the Gateway sets identity headers, the client never does")
+        tree = c.py_ast(p) or ast.Module([], [])
+        lits = {}  # literal collection -> name it is bound to ("" when unnamed)
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
+                t = n.targets[0] if isinstance(n, ast.Assign) else n.target
+                for v in ast.walk(n.value):
+                    lits.setdefault(v, t.id if isinstance(t, ast.Name) else "")
+        iterated = {g.iter for n in ast.walk(tree) for g in (getattr(n, "generators", None) or ([n] if isinstance(n, ast.For) else []))}
+        for n in ast.walk(tree):  # the whitelist must not relay a client-supplied identity
+            if not isinstance(n, (ast.Tuple, ast.List, ast.Set)) or not all(isinstance(k, ast.Constant) and isinstance(k.value, str) for k in n.elts):
+                continue  # a (name, value) pair is the Gateway setting a header
+            name = lits.get(n, "")
+            # shortcut: a deny list is recognised by its name (STRIP/DROP/HOP/DENY/...); an unnamed literal counts only when iterated
+            if (name == "" and n not in iterated) or re.search(r"(?i)strip|drop|hop|deny|forbid|block|remov|reject", name):
+                continue
+            for k in n.elts:
+                if re.match(r"x-(user-.*|channel-id)$", k.value, re.I):
+                    c.add("R7-identity", p, k.lineno, f"{k.value!r} in a header list: the Gateway sets identity headers, the client never does")
 
 
 def r9_dockerfiles(c: Ctx):
