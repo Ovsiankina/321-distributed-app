@@ -778,6 +778,14 @@ def test_po_gateway_cache_by_shape(tmp_path, bad):
     bad_and_good(tmp_path, "PO-no-dropped-tech", {"services/gateway/app/x.py": bad}, {"services/gateway/app/x.py": inflight})
 
 
+def test_po_local_state_is_not_a_response_cache(tmp_path):
+    breaker = "import time\n_down_since: dict = {}\n\n\ndef allow(u):\n    s = _down_since.get(u)\n    return s is None\n\n\ndef fail(u):\n    _down_since[u] = time.monotonic()\n"
+    keys = "_keys: dict = {}\n\n\ndef public_key(pem):\n    if pem not in _keys:\n        _keys[pem] = load_pem_public_key(pem.encode())\n    return _keys[pem]\n"
+    memo = keys.replace("load_pem_public_key(pem.encode())", "await fetch(pem)").replace("def public", "async def public")
+    assert check(tmp_path / "b", "PO-no-dropped-tech", {"services/gateway/app/x.py": breaker}) == []
+    bad_and_good(tmp_path, "PO-no-dropped-tech", {"services/gateway/app/x.py": memo}, {"services/gateway/app/x.py": keys})
+
+
 def test_po_memcached_is_dropped(tmp_path):
     bad_and_good(
         tmp_path, "PO-no-dropped-tech",
@@ -971,6 +979,31 @@ def test_r5_payload_extended_before_publish(tmp_path, body):
         tmp_path, "R5-no-video-on-bus",
         {"services/upload/app/x.py": "payload = {}\n" + body + tail},
         {"services/upload/app/x.py": "payload = {}\n" + body.replace("payload", "other") + tail},
+    )
+
+
+def test_r5_sniffed_header_is_not_the_video(tmp_path):
+    sniff = ("with f.open('rb') as fh:\n    head = fh.read(12)\n"
+             "container = 'mp4' if head[4:8] == b'ftyp' else 'inconnu'\npayload['container'] = container\n")
+    tail = 'await publish_event("video.uploaded", payload)\n'
+    bad_and_good(
+        tmp_path, "R5-no-video-on-bus",
+        {"services/upload/app/x.py": "payload = {}\n" + sniff.replace("read(12)", "read()") + "payload['clip'] = head\n" + tail},
+        {"services/upload/app/x.py": "payload = {}\n" + sniff + tail},
+    )
+
+
+@pytest.mark.parametrize("body", [
+    "async def up(file: UploadFile):\n    payload['clip'] = (await file.read()).hex()\n",
+    "def enc(p):\n    return b64(p.read_bytes())\n\n\ndef f(p):\n    payload['clip'] = enc(p)\n",
+    "def f(p):\n    if (clip := p.read_bytes()):\n        payload['clip'] = clip.hex()\n",
+])
+def test_r5_upload_helper_and_walrus_reach_the_payload(tmp_path, body):
+    src = "payload = {}\n" + body + 'await publish_event("video.uploaded", payload)\n'
+    bad_and_good(
+        tmp_path, "R5-no-video-on-bus",
+        {"services/upload/app/x.py": src},
+        {"services/upload/app/x.py": src.replace("payload['clip']", "other['clip']")},
     )
 
 

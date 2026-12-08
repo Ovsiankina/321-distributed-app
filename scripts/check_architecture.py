@@ -1060,6 +1060,9 @@ def po_no_dropped_tech(c: Ctx):
                  for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Subscript)
                  and (isinstance(n, ast.AugAssign) or isinstance(n.value, (ast.Constant, ast.BinOp))
                       or isinstance(n.value, ast.Call) and re.search(r"(?i)(client|session|lock|semaphore|queue|pool|limiter)$", getattr(n.value.func, "attr", "") or getattr(n.value.func, "id", ""))  # a registry of connections
+                      # a value computed locally (breaker timestamp, parsed key) is not a stored response: only an await or a response-like name is
+                      or isinstance(n.value, ast.Call) and not any(isinstance(x, ast.Await) for x in ast.walk(n.value))
+                      and not re.search(r"(?i)resp|body|content|result|fetch|request|json", ast.unparse(n.value))
                       or isinstance(n.value, (ast.Name, ast.Attribute)) and re.search(r"(?i)url|uri|host|addr|endpoint|upstream|base", ast.unparse(n.value)))}
         for fn in ast.walk(tree) if tree else ():
             for n in ast.walk(fn) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) else ():
@@ -1072,8 +1075,8 @@ def po_no_dropped_tech(c: Ctx):
                 elif isinstance(n, ast.Compare) and isinstance(n.ops[0], (ast.In, ast.NotIn)):  # `if key not in d`
                     reads.setdefault(ast.unparse(n.comparators[0]), {}).setdefault(fn, n.lineno)
         for d, w in writes.items():
-            # a module-level dict (or app.state) checked and filled by ONE function is a memo; elsewhere two functions are needed
-            if (d in dicts or ".state." in d) and any(f != g or d in shared_mod for f in w for g in reads.get(d, ())):
+            # a module-level, self.x or app.state dict checked and filled by ONE function is a memo; elsewhere two functions are needed
+            if (d in dicts or ".state." in d) and any(f != g or d in shared_mod or d.startswith("self.") or ".state." in d for f in w for g in reads.get(d, ())):
                 c.add("PO-no-dropped-tech", p, min(w.values()), f"gateway cache ({d} is filled and read back), caching was dropped")
 
 
@@ -1173,6 +1176,7 @@ def r5_no_video_on_bus(c: Ctx):
     meta = {"type", "path", "count", "duration", "size", "name", "id", "title", "length", "url", "format", "ext", "seconds", "metadata"}
     blob, filey = {"bytes", "binary", "raw", "content", "data", "blob", "base64", "b64"}, {"video", "mp4", "file"}
     summary = {"hexdigest", "digest", "len", "sha256", "sha1", "md5"}  # a hash or a size of the file is not the file
+    filefns = set()  # functions that return file content: followed one level (reset per file)
 
     def reads_file(v, tainted=(), handles=()):
         stack = [v]
@@ -1180,10 +1184,18 @@ def r5_no_video_on_bus(c: Ctx):
             n = stack.pop()
             if isinstance(n, ast.Name) and n.id in tainted:
                 return True
+            if isinstance(n, ast.Compare):  # a comparison is a bool
+                continue
+            if isinstance(n, ast.IfExp):  # the test only classifies; the branches are the value
+                stack += [n.body, n.orelse]
+                continue
             if isinstance(n, ast.Call):
                 f = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
-                if f in summary:
-                    continue
+                if f in summary or f == "read" and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, int) \
+                        and n.args[0].value <= 65536:
+                    continue  # a bounded read is a sniff (a magic number), not the video
+                if f in filefns:
+                    return True
                 # `.read()` counts on an opened file only: a subprocess or popen output is not the video
                 if f in ("read_bytes", "b64encode", "open") or f == "read" and (
                         isinstance(n.func.value, ast.Name) and n.func.value.id in handles or re.search(r"\bopen\(", ast.unparse(n.func.value))):
@@ -1210,19 +1222,27 @@ def r5_no_video_on_bus(c: Ctx):
         tree = c.py_ast(p)
         if not tree:
             continue
+        filefns.clear()
         handles, tainted = set(), set()  # `with open(..) as fh`, `fh = open(..)`; names that hold file content (any scope)
         for n in ast.walk(tree):
             for t, v in [(i.optional_vars, i.context_expr) for i in getattr(n, "items", [])] + (
                     [(t, n.value) for t in n.targets] if isinstance(n, ast.Assign) else []):
                 if isinstance(t, ast.Name) and re.search(r"\bopen\(", ast.unparse(v)):
                     handles.add(t.id)
+            if isinstance(n, ast.arg) and n.annotation and "UploadFile" in ast.unparse(n.annotation):
+                handles.add(n.arg)  # the uploaded file: `await file.read()`
+        binds = [(n.targets if isinstance(n, ast.Assign) else [n.target], n.value) for n in ast.walk(tree)
+                 if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None]
+        binds += [([n.target], n.value) for n in ast.walk(tree) if isinstance(n, ast.NamedExpr)]  # `if (clip := f.read_bytes())`
+        fns = [f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
         while True:
-            more = {t.id for n in ast.walk(tree) if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None
-                    and reads_file(n.value, tainted, handles) for t in (n.targets if isinstance(n, ast.Assign) else [n.target])
-                    if isinstance(t, ast.Name)} - tainted
-            if not more:
+            more = {t.id for ts, v in binds if reads_file(v, tainted, handles) for t in ts if isinstance(t, ast.Name)} - tainted
+            fmore = {f.name for f in fns if any(isinstance(r, ast.Return) and r.value and reads_file(r.value, tainted, handles)
+                                                for r in ast.walk(f))} - filefns
+            if not more and not fmore:
                 break
             tainted |= more
+            filefns |= fmore
         file_of = lambda v: reads_file(v, tainted, handles)
         pubs = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and re.search(r"publish|Message", ast.unparse(n.func))]
         in_publish = {x for n in pubs for x in ast.walk(n)}
