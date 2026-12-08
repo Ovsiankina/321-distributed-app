@@ -393,7 +393,7 @@ def test_r8_root_level_package(tmp_path):
     bad_and_good(
         tmp_path, "R8-no-shared-code",
         {"common321/__init__.py": "", "services/auth/app/x.py": "import common321\n"},
-        {"common321/__init__.py": "", "services/auth/app/x.py": "import json\n"},
+        {"services/auth/app/x.py": "import json\n"},  # any package outside services/* is shared code
     )
 
 
