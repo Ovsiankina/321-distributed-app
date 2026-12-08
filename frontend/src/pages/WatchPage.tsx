@@ -16,6 +16,7 @@ export function WatchPage() {
   const [quality, setQuality] = useState('720p')
   const [favorite, setFavorite] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [favoriteError, setFavoriteError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!videoId) return
@@ -53,12 +54,17 @@ export function WatchPage() {
       navigate('/login')
       return
     }
-    if (favorite) {
-      await api.removeFavorite(videoId)
-    } else {
-      await api.addFavorite(videoId)
+    setFavoriteError(null)
+    try {
+      if (favorite) {
+        await api.removeFavorite(videoId)
+      } else {
+        await api.addFavorite(videoId)
+      }
+      setFavorite(!favorite)
+    } catch (e) {
+      setFavoriteError(e instanceof Error ? e.message : 'Favori impossible pour le moment.')
     }
-    setFavorite(!favorite)
   }
 
   if (error) return <p className="error">{error}</p>
@@ -90,6 +96,7 @@ export function WatchPage() {
           {user ? (favorite ? 'Retirer des favoris' : 'Ajouter aux favoris') : 'Favori (compte requis)'}
         </button>
       </div>
+      {favoriteError && <p className="error">{favoriteError}</p>}
       <p className="watch-description">{video.description}</p>
       <div className="watch-tags">
         {video.tags.map((tag) => (
