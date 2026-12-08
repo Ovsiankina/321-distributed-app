@@ -56,6 +56,14 @@ spec:
                   key: AMQP_PASSWORD
             - name: UPLOAD_AMQP_URL
               value: amqp://$(AMQP_USER):$(AMQP_PASSWORD)@rabbitmq:5672/
+          # Un réencodage ffmpeg ne doit pas priver les sondes ni les autres pods de processeur.
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
           readinessProbe:
             httpGet:
               path: /health
