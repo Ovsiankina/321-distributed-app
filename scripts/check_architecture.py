@@ -416,7 +416,7 @@ def bus_contract(c: Ctx):
         consts = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
                   for t in n.targets if isinstance(t, ast.Name)}
         for n in strings(tree):
-            if re.fullmatch(r"video\.[\w.-]+", n.value) and n.value not in ROUTING_KEYS:
+            if re.fullmatch(r"video\.(?!(?:mp4|webm|mkv|mov|m3u8|m4s|ts|jpe?g|png|vtt)$)[\w.-]+", n.value) and n.value not in ROUTING_KEYS:
                 c.add("BUS-contract", p, n.lineno, f"event type {n.value!r} not in the bus contract")
             if re.fullmatch(r"(auth|catalog|media)\.[a-z]+(?:-[a-z]+)+", n.value) and not n.value.startswith(own):
                 c.add("BUS-contract", p, n.lineno, f"queue {n.value!r} belongs to another service")
@@ -470,7 +470,7 @@ def r5_no_video_on_bus(c: Ctx):
             if isinstance(n, ast.Call) and "publish" in ast.unparse(n.func):
                 keys += [(k.arg, n.lineno) for k in n.keywords]
             for key, ln in keys:
-                if key in ("file", "video_bytes"):
+                if re.search(r"(?i)^file$|mp4|video.*(bytes|base64|data|content)", str(key)):
                     c.add("R5-no-video-on-bus", p, ln, f"{key!r} key: video files must not travel on the bus")
 
 

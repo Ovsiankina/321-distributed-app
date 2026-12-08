@@ -471,6 +471,23 @@ def test_r5_no_video_key_in_payload(tmp_path):
     assert not check(tmp_path / "print", "R5-no-video-on-bus", {"services/upload/app/x.py": "print(e, file=sys.stderr)\n"})
 
 
+def test_r5_other_video_key_names(tmp_path):
+    src = 'await publish_event("video.uploaded", {{"video_id": v, "{k}": data}})\n'
+    bad_and_good(
+        tmp_path, "R5-no-video-on-bus",
+        {"services/upload/app/x.py": src.format(k="mp4_base64")},
+        {"services/upload/app/x.py": src.format(k="thumbnail_jpeg_base64")},
+    )
+
+
+def test_bus_video_file_name_is_not_an_event_type(tmp_path):
+    bad_and_good(
+        tmp_path, "BUS-contract",
+        {"services/upload/app/x.py": 'kind = "video.deleted"\nawait publish_event(kind, {})\n'},
+        {"services/upload/app/x.py": "DEFAULT_NAME = 'video.mp4'\n"},
+    )
+
+
 def test_r7_authorization_header_outside_gateway(tmp_path):
     bad_and_good(
         tmp_path, "R7-identity",

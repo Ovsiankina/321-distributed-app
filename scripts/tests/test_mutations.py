@@ -49,6 +49,7 @@ MUTATIONS = {
    "---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: thumbnailer\nspec:\n  template:\n    spec:\n      volumes:\n        - name: videos\n          persistentVolumeClaim:\n            claimName: media-videos\n"),
  "R4 compose: catalog mounts the media volume by name": sub("services/catalog/docker-compose.yml", "volumes:\n  catalog-mariadb-data:",
    "volumes:\n  media-videos:\n    name: upload_media-videos\n  catalog-mariadb-data:"),
+ "R5: media ships the MP4 on the bus as mp4_base64": sub("services/upload/app/routers/upload.py", '        "qualities": ["360p", "720p"],', '        "qualities": ["360p", "720p"],\n        "mp4_base64": base64.b64encode(final.read_bytes()).decode(),'),
  "R6: v1 route back in the Gateway": add("services/gateway/app/routers/fallback.py",
    "\n\n@router.get(\"/api/catalog/videos\")\ndef v1_again():\n    return {}\n"),
  "R6: service declares v2 with a split prefix": add("services/catalog/app/routers/catalog.py",
@@ -71,6 +72,7 @@ MUTATIONS = {
 # The rule that must report each mutation (matched on the mutation name's prefix).
 EXPECT = {
     "R1 ingress": "R1-ingress", "R1 client": "R1-client", "R2": "R2-no-http", "R4": "R4-one-owner",
+    "R5": "R5-no-video-on-bus",
     "R6": "R6-v2-in-gateway", "R7: Gateway forwards": "R7-identity", "R7: Gateway drops": "CONTRACT-openapi",
     "R8": "R8-no-shared-code", "BUS": "BUS-contract", "PO: in-memory": "PO-no-dropped-tech",
     "PO: Grafana": "PO-no-dropped-tech", "PO: stream321.logs": "PO-no-dropped-tech",
