@@ -4,12 +4,15 @@
 
 ### Changed
 
-- Docs : streaming adaptatif HLS, compression à l'envoi et vraies qualités 360p/720p (#67, #68, #69). HLS et la conversion vidéo entrent dans le périmètre, dans le Service Média seul ; routes `/api/v2/stream/{video_id}/master.m3u8` et `/api/v2/stream/{video_id}/{quality}/{file}` à la place du MP4 progressif ; étapes 19 à 22 de la migration. Documents seulement : le code suit aux étapes 19 à 22.
+- Docs : streaming adaptatif HLS, compression à l'envoi et vraies qualités 360p/720p (#67, #68, #69). HLS et la conversion vidéo entrent dans le périmètre, dans le Service Média seul ; routes `/api/v2/stream/{video_id}/master.m3u8` et `/api/v2/stream/{video_id}/{quality}/{file}` à la place du MP4 progressif ; étapes 19 à 22 de la migration.
+- Streaming adaptatif (étapes 19 à 22, #67, #68, #69) : Média réencode chaque envoi en HLS 360p/720p (H.264 + AAC, qualité constante plafonnée) en tâche de fond après le `202`, supprime la source, publie `video.uploaded` avec les qualités produites et sert playlists et segments ; la Gateway relaie les deux routes HLS ; le Catalog garde les qualités réelles et `stream_modes: ["hls"]` ; `announce` réencode le jeu de démonstration ; la SPA lit par hls.js avec un sélecteur « Auto » et les qualités réelles.
+- SPA : favoris en cartes (#71), cartes de hauteur fixe (#72), marque « stream123 » (#73), recherche centrée (#74).
 - Gateway (étape 14) : API v1 retirée. Routeurs `auth`, `catalog`, `streaming`, `subtitles`, `home`, en-tête `Deprecation`, `forward_request` et la config Subtitles supprimés ; `/api/*` hors `/api/v2` répond `404 Route inconnue`. Contrat OpenAPI et docs ramenés à la v2.
 - Docs : spec v2 servie progressivement ; upload étape 9 confirmé (`API_GATEWAY.md`) ; décisions `channel_id` et formulaire d'envoi ; plan §8.1 (ordre 1/2-9, intégration backend, doc avant code) ; note R9 `bookworm`.
 
 ### Added
 
+- Tests e2e Playwright en réseau dégradé (#70) : lecture et déplacement sur lien lent, reprise après coupure, changement de qualité.
 - Métriques Prometheus (étape 17, #48) : `GET /metrics` (`prometheus-client`) dans la Gateway, Auth, Catalog et Média, hors du préfixe `/api`. `http_requests_total` et `http_request_duration_seconds` par `route`, `method` et `status` ; pour les Subscribers (Catalog, Média), `messages_processed_total` et `messages_rejected_total` par `queue`. `/health` et `/metrics` ne sont plus dans le journal d'accès.
 - Kubernetes : `k8s/observability/`, namespace `observability` et Prometheus (StatefulSet, découverte des pods annotés de `stream321`, droits de lecture des pods par Role et RoleBinding).
 - Gateway : routeur `/api/v2` (auth, catalog, stream, upload), `forward_v2` en flux, JWT EdDSA sur routes protégées, injection `X-User-Id` / `X-Channel-Id`, en-tête `Deprecation` sur v1.

@@ -63,7 +63,7 @@ Jeu de démonstration et MP4 d'avant la migration, une fois les fichiers copiés
 python -m app.announce
 ```
 
-La commande fait deux passes. D'abord elle réencode chaque `{video_id}.mp4` en HLS (`{video_id}/`) puis supprime le MP4 ; elle affiche une ligne par vidéo, le travail est long. Ensuite elle publie `video.uploaded` avec `origin=dataset` et `qualities` pour chaque dossier qui contient `master.m3u8` (durée et miniature lues sur la plus haute qualité). Elle est relançable : un dossier déjà réencodé n'est jamais réencodé. Le catalog n'en retient que la miniature et les qualités, pour les vidéos déjà présentes dans son fixture. Un MP4 illisible est conservé et signalé.
+La commande fait deux passes. D'abord elle réencode chaque `{video_id}.mp4` en HLS (`{video_id}/`) puis supprime le MP4 ; elle affiche une ligne par vidéo, le travail est long. Ensuite elle publie `video.uploaded` avec `origin=dataset` et `qualities` pour chaque dossier qui contient `master.m3u8` (durée et miniature lues sur la plus haute qualité). Elle est relançable : un dossier déjà réencodé n'est jamais réencodé. Le catalog en retient la miniature (vidéos de son fixture) et les qualités (toute vidéo qu'il connaît). Un MP4 illisible est conservé et signalé.
 
 ## Intégration multi-services
 

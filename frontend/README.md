@@ -32,7 +32,8 @@ Le serveur de dev Vite redirige `/api` vers la Gateway sur `http://127.0.0.1:800
 `e2e/degraded-network.spec.ts` pilote Chromium avec Playwright et limite le réseau par
 les devtools (CDP, `Network.emulateNetworkConditions`) : lecture et déplacement dans la
 vidéo sur un lien lent (250 Ko/s, 300 ms de latence), reprise après une coupure
-(`offline`), et changement de qualité (360p puis 720p) sans perdre la position ni la lecture, la
+(les requêtes de segments sont refusées, l'émulation `offline` de Chromium ne coupant pas les
+chargements de hls.js), et changement de qualité (360p puis 720p) sans perdre la position ni la lecture, la
 rendition étant lue dans les requêtes de segments. La vidéo vient de `GET /api/v2/catalog/videos` :
 la plus longue qui propose 360p et 720p (au moins 60 s, sinon les tests sont ignorés).
 

@@ -195,7 +195,7 @@ Le contrat complet (méthodes, codes, schémas, en-têtes) est dans
 | `video.uploaded` | Média | `catalog.video-uploaded` | Catalog | crée la vidéo, range sa miniature et ses qualités ; publié une fois les fichiers HLS écrits |
 | `video.published` | Catalog | `auth.video-events` | Auth | met à jour `video_refs` |
 | `video.removed` | Catalog | `auth.video-events` | Auth | retire la vidéo de `video_refs` et des favoris |
-| `video.rejected` | Catalog | `media.video-rejected` | Média | supprime le fichier (compensation) |
+| `video.rejected` | Catalog | `media.video-rejected` | Média | supprime le dossier HLS (compensation) |
 
 - Enveloppe commune en JSON : `event_id` (UUID v4), `type`, `occurred_at`
   (ISO 8601, UTC), `data`. Le champ `type` est la clé de routage.
@@ -317,23 +317,20 @@ restent sur la sortie standard des pods (`kubectl logs`).
 ## État actuel et cible
 
 Le code atteint la cible réduite par le PO (branche `feature/final-stretch`,
-2026-12-08), vérifiée sur un cluster kind, **sauf le streaming adaptatif** :
-la lecture sert encore un MP4 par `Range` et le sélecteur de qualité ne change
-rien. L'écart est décrit en
-[Streaming adaptatif](#streaming-adaptatif-hls) ; il se comble par les étapes
-19 à 22 de la migration.
+2026-12-08), streaming adaptatif compris (étapes 19 à 22 de la migration),
+vérifiée sur un cluster kind.
 
 - **API Gateway** : sert la v2 seule (la v1 est retirée), avec JWT.
 - **Service Auth** : favoris, `video_refs` et abonnement au bus (`auth.video-events`).
 - **Service Catalog** : consomme `video.uploaded`, publie `video.published`,
   `video.removed` et `video.rejected`, miniatures dans sa base.
-- **Service Média** (`services/upload`) : envoi (202), miniature, lecture et
-  consommation de `video.rejected`. Il sert encore un seul MP4 par vidéo
-  (`Range`, 206) ; le passage à HLS est l'objet des étapes 19 à 22 de la
-  migration.
+- **Service Média** (`services/upload`) : envoi (202), miniature, réencodage
+  HLS en tâche de fond, lecture des playlists et segments, consommation de
+  `video.rejected`.
 - **Bus** : RabbitMQ en place. **Kubernetes** : manifestes derrière Traefik,
   avec Prometheus.
-- **Application web** : appelle uniquement la v2.
+- **Application web** : appelle uniquement la v2 ; lecteur hls.js avec
+  sélecteur « Auto » et qualités réelles.
 
 Aucun écart connu aux règles R1 à R9. Les anciens écarts (proxy Vite vers le Catalog,
 lecture des fichiers par le Catalog, appel de l'envoi au Catalog) sont corrigés ;

@@ -505,7 +505,7 @@ déployable seul.
     seul n'a plus de route : `404 Route inconnue`, avec ou sans `?quality=`.
     `GATEWAY_STREAMING_TIMEOUT_SECONDS` (30 s) suffit : un segment fait
     quelques Mo.
-12. `tests/test_v2_stream.py` : remplacer le test `Range` par des tests qui
+12. `tests/test_v2_proxy.py` : remplacer le test `Range` par des tests qui
     vérifient le chemin reçu par Média (sans `/v2`) pour `master.m3u8` et
     pour `{quality}/{file}`, que `Content-Type` du service est renvoyé tel
     quel, et que l'ancienne route répond `404 Route inconnue`.
