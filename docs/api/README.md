@@ -17,5 +17,5 @@ Hors de ce contrat : liste des tags, HLS, fichiers de sous-titres.
 1. Modifier `gateway.openapi.yaml`.
 2. Si le routage change (préfixe, code Gateway, format d'erreur), aligner [`../API_GATEWAY.md`](../API_GATEWAY.md) dans la même PR. Ne pas y recopier les schémas.
 3. Review de Dmytro obligatoire dès qu'une PR ajoute, modifie ou supprime un endpoint.
-4. Ne pas modifier une route v1 : elle est figée. Toute évolution va sous `/api/v2`.
+4. La v1 est retirée (étape 14) : toute route publique est sous `/api/v2`.
 5. Ne pas ajouter ici les routes encore hors contrat (tags, HLS, fichiers de sous-titres).

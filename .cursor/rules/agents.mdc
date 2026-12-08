@@ -18,6 +18,6 @@ someone else — merge your own branches locally. No single-commit/draft PRs.
 Architecture: read `docs/ARCHITECTURE.md` and `docs/API_GATEWAY.md` before
 writing code. No microservice calls another microservice (message bus only),
 one owner per data store, the client only talks to the Gateway, new work
-targets `/api/v2` and v1 routes never change.
+targets `/api/v2` (v1 is retired).
 
 See `AGENTS.md` for the full instructions.

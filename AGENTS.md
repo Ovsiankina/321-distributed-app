@@ -35,7 +35,7 @@ Before changing any service, the frontend, or the deployment, read:
    architecture: rules R1–R9, components, messaging, data ownership.
 2. [`docs/API_GATEWAY.md`](docs/API_GATEWAY.md) and
    [`docs/api/gateway.openapi.yaml`](docs/api/gateway.openapi.yaml) — the public
-   API contract, v1 (`/api`, frozen) and v2 (`/api/v2`, the target).
+   API contract: `/api/v2` only (v1 was retired at migration step 14).
 3. [`docs/architecture/MIGRATION_V2.md`](docs/architecture/MIGRATION_V2.md) —
    how and in which order to reach the target.
 
@@ -46,7 +46,7 @@ The rules an agent most often breaks:
 - **One owner per data store.** Never mount or query a database or volume from
   a second service.
 - **The client only talks to the Gateway**, and new work targets `/api/v2`.
-  Never change a v1 route; never declare `/api/v2` routes inside a service.
+  v1 is retired: never add an `/api/...` public route outside `/api/v2`, and never declare `/api/v2` routes inside a service.
 - **Do not create a new microservice, a saga orchestrator, or a shared library
   between services.**
 - **Do not build ahead of the spec.** Implement a v2 route only at its

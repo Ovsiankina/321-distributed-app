@@ -23,7 +23,8 @@ def gateway_spec() -> dict:
 
 
 def response_json_schema(path: str, method: str = "get", status: str = "200") -> dict:
-    operation = gateway_spec()["paths"][path][method.lower()]
+    # Services serve /api/...; the Gateway publishes the same route under /api/v2/... (R6).
+    operation = gateway_spec()["paths"][path.replace("/api/", "/api/v2/", 1)][method.lower()]
     return operation["responses"][status]["content"]["application/json"]["schema"]
 
 

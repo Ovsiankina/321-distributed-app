@@ -164,7 +164,7 @@ asynchrone, déploiement Kubernetes).
 | Conteneur | Rôle | Stack | Statut |
 |-----------|------|-------|--------|
 | Application web | SPA : accueil, recherche, lecteur, connexion, favoris. N'appelle que `/api/v2`. | React, TypeScript, servie par nginx | existe, + Dockerfile nginx |
-| API Gateway | Point d'entrée unique. Garde `/api` (v1), ajoute `/api/v2` : valide le JWT, injecte `X-User-Id`, transmet `Range`, diffuse les corps en flux, route l'upload et la lecture vers Média. | Python 3.12, FastAPI, httpx, aio-pika | existe, étendue |
+| API Gateway | Point d'entrée unique. Sert `/api/v2` (v1 retirée à l'étape 14) : valide le JWT, injecte `X-User-Id`, transmet `Range`, diffuse les corps en flux, route l'upload et la lecture vers Média. | Python 3.12, FastAPI, httpx, aio-pika | existe, étendue |
 | Service Auth | Comptes, émission du JWT, favoris. Tient une copie locale des vidéos connues, alimentée par les événements. | Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika | existe, étendu |
 | Base Auth | `users`, `favorites`, `video_refs` | MariaDB 11 | existe, tables ajoutées |
 | Service Catalog | Métadonnées, recherche, miniatures (servies depuis sa base). Consomme `video.uploaded`, publie `video.published`, `video.removed` et `video.rejected`. N'accède à aucun fichier vidéo. | Python 3.12, FastAPI, SQLAlchemy, aio-pika | existe, étendu (ffmpeg retiré) |
