@@ -108,20 +108,3 @@ def test_v2_auth_favorites_not_exposed_before_step_11(client):
     response = client.get("/api/v2/auth/favorites")
     assert response.status_code == 404
     assert response.json()["detail"] == "Route inconnue"
-
-
-def test_v1_catalog_is_marked_deprecated(client, monkeypatch):
-    class Broken:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args):
-            return None
-
-        async def request(self, *_args, **_kwargs):
-            raise httpx.ConnectError("down")
-
-    monkeypatch.setattr(proxy_module.httpx, "AsyncClient", lambda **_kw: Broken())
-    response = client.get("/api/catalog/videos")
-    assert response.status_code == 502
-    assert response.headers.get("deprecation") == "true"

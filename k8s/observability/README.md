@@ -66,7 +66,7 @@ spec:
 | `messages_processed_total` | compteur | `queue` | Catalog, Média (Subscribers) |
 | `messages_rejected_total` | compteur | `queue` | Catalog, Média (Subscribers) |
 
-`route` est le gabarit de la route (`/api/catalog/videos/{video_id}`), jamais le
+`route` est le gabarit de la route (`/api/v2/catalog/{path:path}`), jamais le
 chemin reçu ; `unmatched` quand aucune route ne correspond. Exemples de requêtes
 PromQL :
 

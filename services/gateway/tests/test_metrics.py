@@ -92,12 +92,9 @@ class _Recorder:
 
 def test_dot_segments_never_reach_a_service_metrics(client, monkeypatch):
     calls = []
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **_kwargs: _Recorder(calls))
     client.app.state.http_client = _Recorder(calls)
 
     for path in (
-        "/api/catalog/%2E%2E/%2E%2E/metrics",
-        "/api/auth/..%2F..%2Fmetrics",
         "/api/v2/catalog/%2E%2E/%2E%2E/metrics",
         "/api/v2/stream/%2E%2E",
     ):
@@ -109,25 +106,20 @@ def test_dot_segments_never_reach_a_service_metrics(client, monkeypatch):
 
 def test_a_proxied_path_still_reaches_its_service(client, monkeypatch):
     calls = []
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **_kwargs: _Recorder(calls))
+    client.app.state.http_client = _Recorder(calls)
 
-    assert client.get("/api/catalog/videos?q=a").status_code == 200
+    assert client.get("/api/v2/catalog/videos?q=a").status_code == 200
     assert calls == ["http://catalog.test/api/catalog/videos?q=a"]
 
 
 def test_a_service_url_with_a_path_keeps_its_prefix(client, monkeypatch):
     calls = []
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **_kwargs: _Recorder(calls))
     client.app.state.http_client = _Recorder(calls)
     monkeypatch.setenv("GATEWAY_CATALOG_URL", "http://edge.test/catalog")
 
-    assert client.get("/api/catalog/videos?q=a").status_code == 200
-    assert client.get("/api/v2/catalog/videos").status_code == 200
-    assert client.get("/api/catalog/..%2F..%2Fmetrics").status_code == 404
-    assert calls == [
-        "http://edge.test/catalog/api/catalog/videos?q=a",
-        "http://edge.test/catalog/api/catalog/videos",
-    ]
+    assert client.get("/api/v2/catalog/videos?q=a").status_code == 200
+    assert client.get("/api/v2/catalog/..%2F..%2Fmetrics").status_code == 404
+    assert calls == ["http://edge.test/catalog/api/catalog/videos?q=a"]
 
 
 def _access_log_record(path: str) -> logging.LogRecord:

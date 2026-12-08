@@ -10,7 +10,7 @@
 > **La cible n'est pas encore le code.** L'écart entre les deux est décrit en
 > [État actuel et cible](#état-actuel-et-cible). On avance vers la cible par
 > les étapes de [`architecture/MIGRATION_V2.md`](architecture/MIGRATION_V2.md),
-> sans jamais casser l'API v1.
+> sans jamais casser l'API publique.
 >
 > **Décision du PO, 8 décembre 2026.** Le cache de la Gateway (Redis),
 > l'exchange `stream321.logs`, Logstash, Elasticsearch et Grafana sont
@@ -23,7 +23,7 @@ Documents liés :
 | Document | Contenu | Fait foi pour |
 |----------|---------|---------------|
 | ce fichier | Règles, composants, communication, données, déploiement, observabilité | l'architecture |
-| [`API_GATEWAY.md`](API_GATEWAY.md) et [`api/gateway.openapi.yaml`](api/gateway.openapi.yaml) | Routes publiques v1 et v2, codes, schémas | l'API publique |
+| [`API_GATEWAY.md`](API_GATEWAY.md) et [`api/gateway.openapi.yaml`](api/gateway.openapi.yaml) | Routes publiques `/api/v2`, codes, schémas | l'API publique |
 | [`architecture/MIGRATION_V2.md`](architecture/MIGRATION_V2.md) | Comment atteindre la cible, service par service, et dans quel ordre | le détail de mise en œuvre |
 | [`architecture/`](architecture/README.md) | Modèles C4 (existant et cible) et diagrammes générés | les diagrammes |
 
@@ -61,7 +61,7 @@ nouveau code. Le code existant qui les enfreint est listé en
 | R3 | **Entre services, l'information passe par le bus de messages**, de façon asynchrone. Un service qui a besoin d'une donnée d'un autre en garde une copie locale, tenue à jour par les messages. | cours 02, MOM |
 | R4 | **Chaque stockage a un seul service propriétaire.** Aucune base, aucun volume, aucun cache n'est lu ou monté par deux services différents. Seules les instances d'un même service partagent leur stockage. | cours 06 (p.3, p.7) |
 | R5 | **Les fichiers vidéo ne passent jamais par le bus.** Un message porte des métadonnées et, au plus, une miniature JPEG de 256 ko. | décision d'équipe |
-| R6 | **La v1 de l'API (`/api/*`) ne change pas.** Toute évolution se fait sous `/api/v2`. Les services ne connaissent pas la version : la Gateway retire `/v2` avant de transmettre. | cours 01, strangler pattern (p.24) |
+| R6 | **La v1 de l'API est retirée (étape 14) ; toute évolution se fait sous `/api/v2`.** Les services ne connaissent pas la version : la Gateway retire `/v2` avant de transmettre. | cours 01, strangler pattern (p.24) |
 | R7 | **La Gateway vérifie le JWT en v2** et transmet l'identité aux services par `X-User-Id` et `X-Channel-Id`. Un en-tête d'identité envoyé par le client n'atteint jamais un service. | cours 01, tâches communes de la Gateway (p.14) |
 | R8 | **Pas de code partagé entre services.** Chaque service garde sa propre copie des petits modules communs (`messaging.py`), sa propre image et ses propres dépendances : il reste déployable seul. | cours 01, indépendance des services (p.10) |
 | R9 | **Tout outil, dépendance ou runtime s'installe et tourne dans un conteneur Docker basé sur Ubuntu**, sans réglage propre à une machine. | [`CONTRIBUTING.md`](../CONTRIBUTING.md), règle 1 |
@@ -84,7 +84,7 @@ Neuf conteneurs (au sens C4) forment Stream321.
 | Conteneur | Rôle | Stack | Code | Port |
 |-----------|------|-------|------|------|
 | Application web | SPA : accueil, recherche, lecteur, connexion, favoris, envoi de vidéo | React, TypeScript, servie par nginx | `frontend/` | 80 |
-| API Gateway | Point d'entrée unique. Sert `/api` (v1) et `/api/v2`, vérifie le JWT, route vers les services, transmet `Range`, diffuse les corps en flux. N'agrège pas de réponses, ne contient pas de logique métier. | Python 3.12, FastAPI, httpx, aio-pika | `services/gateway/` | 8000 |
+| API Gateway | Point d'entrée unique. Sert `/api/v2`, vérifie le JWT, route vers les services, transmet `Range`, diffuse les corps en flux. N'agrège pas de réponses, ne contient pas de logique métier. | Python 3.12, FastAPI, httpx, aio-pika | `services/gateway/` | 8000 |
 | Service Auth | Comptes, émission du JWT (Ed25519), favoris. Garde `video_refs`, sa copie locale des vidéos connues. | Python 3.12, FastAPI, SQLAlchemy, PyJWT, aio-pika | `services/auth/` | 8001 |
 | Base Auth | Tables `users`, `favorites`, `video_refs`, `processed_events` | MariaDB 11 | | 3306 |
 | Service Catalog | Métadonnées, recherche, miniatures servies depuis sa base. N'accède à aucun fichier vidéo. | Python 3.12, FastAPI, SQLAlchemy, aio-pika | `services/catalog/` | 8002 |
@@ -260,7 +260,7 @@ restent sur la sortie standard des pods (`kubectl logs`).
 Le code n'est pas encore à la cible. Avant de modifier un service, vérifier
 ce qui existe sur la branche de travail.
 
-- **API Gateway** : sert la v1 (marquée dépréciée) et la v2, avec JWT et `Range`.
+- **API Gateway** : sert la v2 seule (la v1 est retirée), avec JWT et `Range`.
 - **Service Auth** : pas encore de favoris, de `video_refs` ni de bus (en cours).
 - **Service Catalog** : consomme `video.uploaded`, publie `video.published`,
   `video.removed` et `video.rejected`, miniatures dans sa base.
@@ -268,8 +268,7 @@ ce qui existe sur la branche de travail.
   et consommation de `video.rejected`.
 - **Bus** : RabbitMQ en place. **Kubernetes** : manifestes derrière Traefik,
   avec Prometheus.
-- **Application web** : appelle encore la v1 (migration vers la v2 en cours).
-- La v1 est retirée à l'étape 14, en cours cette semaine.
+- **Application web** : appelle uniquement la v2.
 
 Écarts restants, à corriger et à ne pas reproduire :
 
@@ -282,7 +281,7 @@ L'envoi n'appelle plus le Catalog (R2 respectée).
 
 L'ordre des travaux est le
 [plan de migration](architecture/MIGRATION_V2.md#8-plan-de-migration) : dix-huit
-étapes (les étapes 15 et 16 sont abandonnées), chacune livrable seule, la v1 restant fonctionnelle après chacune.
+étapes (les étapes 15 et 16 sont abandonnées), chacune livrable seule.
 
 ## Limites acceptées
 

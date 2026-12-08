@@ -30,8 +30,8 @@ if ! curl -sf http://127.0.0.1:8000/health >/dev/null; then
   exit 1
 fi
 
-echo -n "GET /api/auth/me via gateway → "
-auth_code="$(curl -s -o /tmp/smoke-auth.json -w '%{http_code}' http://127.0.0.1:8000/api/auth/me)"
+echo -n "GET /api/v2/auth/me via gateway → "
+auth_code="$(curl -s -o /tmp/smoke-auth.json -w '%{http_code}' http://127.0.0.1:8000/api/v2/auth/me)"
 echo "$auth_code"
 if [[ "$auth_code" != "401" ]]; then
   echo "Attendu 401 sans JWT (proxy vers auth POC)" >&2
@@ -39,8 +39,8 @@ if [[ "$auth_code" != "401" ]]; then
 fi
 grep -q Authentification /tmp/smoke-auth.json && echo "  (corps auth POC = proxy OK)"
 
-echo -n "GET /api/stream/${video_id} via gateway → "
-code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8000/api/stream/${video_id}?quality=720p")"
+echo -n "GET /api/v2/stream/${video_id} via gateway → "
+code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8000/api/v2/stream/${video_id}?quality=720p")"
 echo "$code"
 if [[ "$code" != "200" ]]; then
   echo "Échec streaming smoke" >&2

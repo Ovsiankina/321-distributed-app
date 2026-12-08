@@ -8,7 +8,6 @@ COPY app /app/app
 
 ENV PYTHONPATH=/app
 ENV GATEWAY_PORT=8000
-ENV GATEWAY_SUBTITLES_URL=http://host.docker.internal:8004
 EXPOSE 8000
 
 HEALTHCHECK --interval=10s --timeout=5s --retries=6 \

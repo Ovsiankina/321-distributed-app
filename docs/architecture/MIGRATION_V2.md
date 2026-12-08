@@ -307,16 +307,14 @@ plusieurs centaines de Mo, c'est inutilisable. La v2 utilise une variante
 - un timeout dédié à l'upload (`GATEWAY_UPLOAD_TIMEOUT_SECONDS`), plus long que
   les autres.
 
-### 4.6 Dépréciation de la v1
+### 4.6 Retrait de la v1
 
 1. La v2 est livrée à côté de la v1. Rien ne change pour la SPA.
 2. La SPA passe son chemin de base de `/api` à `/api/v2` (une constante dans
    `frontend/src/lib/api.ts`).
-3. La v1 est marquée dépréciée dans le contrat (OpenAPI `deprecated: true`) et
-   la Gateway ajoute un en-tête `Deprecation: true` aux réponses v1.
-4. Quand plus aucun client n'appelle la v1 (compteur de la Gateway par version d'API), les
-   routeurs v1 (`routers/auth.py`, `catalog.py`, `streaming.py`, `subtitles.py`,
-   `home.py`) sont supprimés. `/api/*` hors `/api/v2` répond alors 404.
+3. Étape 14, faite : les routeurs v1 (`routers/auth.py`, `catalog.py`,
+   `streaming.py`, `subtitles.py`, `home.py`), l'en-tête `Deprecation` et les
+   chemins v1 du contrat sont supprimés. `/api/*` hors `/api/v2` répond 404.
 
 ### 4.7 Cache des lectures publiques : abandonné
 
@@ -978,7 +976,7 @@ d'un même service peuvent être des commits successifs sur la même branche (vo
 | 11 | Auth : favoris, `video_refs`, Subscriber (6.2 étapes 2 à 8) | Favori sur une vidéo existante : 201 ; inconnue : 404 ; même résultat avec le Catalog arrêté ; une vidéo uploadée devient ajoutable en favori. | MOM (troisième service), aucun appel direct |
 | 12 | SPA en v2 : `API_BASE`, favoris, page d'upload, Dockerfile nginx (6.5 étapes 2 à 5) | Plus aucun appel `/api/` hors `/api/v2` dans `frontend/src` ; parcours complet (connexion, lecture, favori, upload) en v2. | API Gateway |
 | 13 | Kubernetes : manifestes `k8s/` de l'application et entrée Traefik (7.1 à 7.5) | `kubectl apply -k k8s/` ; tous les pods prêts ; l'application fonctionne par Traefik seulement, aucun autre Service n'est joignable de l'extérieur ; supprimer un pod du Catalog ou de Média ne coupe pas le service ; `media-videos` n'est référencé que par `apps/media.yaml`. | déploiement cible, une base par microservice |
-| 14 | Dépréciation puis retrait de la v1 (4.6) | Contrat v1 marqué `deprecated`, puis routeurs v1 supprimés de la Gateway ; tests et contrat à jour. | API Gateway |
+| 14 | Retrait de la v1 (4.6) — **faite** | Routeurs v1, middleware `Deprecation` et `forward_request` supprimés de la Gateway ; `/api/*` hors `/api/v2` répond 404 ; tests et contrat à jour. | API Gateway |
 | 15 | Gateway : cache Redis (abandonnée, décision PO 2026-12-08) | Sans objet : étape abandonnée. | sans objet |
 | 16 | Journaux sur le bus, Logstash, Elasticsearch (abandonnée, décision PO 2026-12-08) | Sans objet : étape abandonnée. | sans objet |
 | 17 | Métriques : `/metrics` dans la Gateway et les trois services (6.6 étape 3) | `/metrics` répond depuis le réseau du service et compte les requêtes par route ; `/metrics` demandé par l'entrée publique ne renvoie aucune métrique. | surveillance |
