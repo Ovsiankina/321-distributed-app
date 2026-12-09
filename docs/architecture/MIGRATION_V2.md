@@ -1126,7 +1126,7 @@ seul ; Logstash, Elasticsearch et Kibana sont abandonnés (décision du PO,
 | Objet | Nom | Rôle |
 |-------|-----|------|
 | StatefulSet + PVC + Service | `prometheus`, x1 | interroge `/metrics` et garde les séries temporelles |
-| Deployment + Service `ClusterIP` | `grafana`, x1 | tableau de bord : lit Prometheus en PromQL (`http://prometheus:9090`) ; source de données et tableaux de bord par ConfigMaps, mot de passe admin dans le Secret `observability-secrets` |
+| Deployment + Service `ClusterIP` | `grafana`, x1 | tableau de bord : lit Prometheus en PromQL (`http://prometheus:9090`) ; source de données et deux tableaux de bord (requêtes HTTP par route avec erreurs 4xx/5xx, queues RabbitMQ) par ConfigMaps, mot de passe admin dans le Secret `observability-secrets` |
 
 **Métriques (pull).** Prometheus découvre les pods par l'API Kubernetes et
 interroge ceux qui portent l'annotation `prometheus.io/scrape: "true"`.

@@ -55,10 +55,15 @@ kubectl -n observability port-forward svc/grafana 3000:3000
 ```
 
 Puis <http://localhost:3000>. La source de données Prometheus
-(`http://prometheus:9090`) et le tableau de bord « Stream321 : requêtes HTTP par
-route » (débit, latence p95, erreurs 5xx) sont provisionnés par les ConfigMaps
+(`http://prometheus:9090`) et deux tableaux de bord sont provisionnés par les ConfigMaps
 `grafana-provisioning` et `grafana-dashboards` : rien à configurer dans
-l'interface. Pour ajouter un tableau de bord, ajouter une clé JSON à
+l'interface :
+
+- « Stream321 : requêtes HTTP par route » : débit, latence p95, erreurs 4xx et 5xx ;
+- « Stream321 : queues RabbitMQ » : messages prêts, non acquittés et
+  consommateurs par queue.
+
+Pour ajouter un tableau de bord, ajouter une clé JSON à
 `grafana-dashboards.yaml`, puis
 `kubectl -n observability rollout restart deployment/grafana`.
 
