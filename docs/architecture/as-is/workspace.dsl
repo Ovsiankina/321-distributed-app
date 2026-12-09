@@ -28,7 +28,7 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
 
         stream321 = softwareSystem "Stream321" "Plateforme de streaming vidéo." {
             spa = container "Application web" "SPA : accueil, recherche, lecteur, connexion, favoris, upload. N'appelle que /api/v2." "React, TypeScript, servie par nginx" "WebApp"
-            gateway = container "API Gateway" "Point d'entrée unique : /api/v2 vers Auth, Catalog et Média (JWT validé, Range relayé)." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway"
+            gateway = container "API Gateway" "Point d'entrée unique : /api/v2 vers Auth, Catalog et Média (JWT validé, corps relayés en flux)." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway"
             group "Auth" {
                 auth = container "Service Auth" "Comptes, JWT (Ed25519), favoris ; garde video_refs, copie locale des vidéos tenue par le bus." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Evenements"
                 authDb = container "Base Auth" "Tables users, favorites, video_refs et processed_events." "MariaDB 11" "Database"
@@ -38,8 +38,8 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
                 catalogDb = container "Base Catalog" "Tables videos (miniature en colonne thumbnail_jpeg), tags et processed_events." "MariaDB 11" "Database"
             }
             group "Média" {
-                media = container "Service Média" "Code dans services/upload. Reçoit (202), crée la miniature, publie video.uploaded, sert les MP4 (206)." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Evenements"
-                videoStore = container "Stockage vidéo" "Fichiers MP4, privés au Service Média." "Volume media-videos (PVC dans Kubernetes)" "Storage"
+                media = container "Service Média" "Code dans services/upload. Reçoit (202), réencode en HLS, publie video.uploaded, sert le flux HLS." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Evenements"
+                videoStore = container "Stockage vidéo" "Dossiers HLS (playlists et segments), privés au Service Média." "Volume media-videos (PVC dans Kubernetes)" "Storage"
             }
             broker = container "Bus de messages" "MOM : exchange stream321.events, une file durable par abonné. Journaux sur la sortie standard des pods." "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Evenements"
         }
@@ -52,11 +52,11 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
 
         gateway -> auth "Route /api/v2/auth (comptes, favoris)" "JSON/HTTP"
         gateway -> catalog "Route /api/v2/catalog (lecture publique)" "JSON/HTTP"
-        gateway -> media "Route /api/v2/upload/videos (JWT requis) et /api/v2/stream/{id} (Range relayé)" "HTTP (multipart, Range 206)"
+        gateway -> media "Route /api/v2/upload/videos (JWT requis) et /api/v2/stream/{id}/... (playlists et segments HLS)" "HTTP (multipart, HLS)"
 
         auth -> authDb "Lit et écrit comptes, favoris et video_refs" "SQL (PyMySQL)"
         catalog -> catalogDb "Lit et écrit vidéos, miniatures et tags" "SQL (PyMySQL)"
-        media -> videoStore "Écrit et lit les MP4" "Système de fichiers"
+        media -> videoStore "Écrit et lit les fichiers HLS" "Système de fichiers"
 
         media -> broker "Publie video.uploaded ; consomme video.rejected" "AMQP" "Async"
         catalog -> broker "Consomme video.uploaded ; publie video.published, video.removed et video.rejected" "AMQP" "Async"
