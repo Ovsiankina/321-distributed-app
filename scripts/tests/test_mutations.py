@@ -339,7 +339,7 @@ MUTATIONS = {
  "PO: memcached cache in the Gateway": lambda root: (add("services/gateway/requirements.txt", "pymemcache==4.0.0\n")(root), add("services/gateway/app/kv.py", "from pymemcache.client.base import Client\n\nstore = Client('memcached:11211')\n")(root)),
  "PO: Redis cache in the Gateway through aioredis": lambda root: (add("services/gateway/requirements.txt", "aioredis==2.0.1\n")(root), add("services/gateway/app/kv.py", "import os\n\nimport aioredis\n\nstore = aioredis.from_url(os.environ.get('GATEWAY_KV_URL', ''))\n")(root)),
  "PO: Redis cache via the valkey fork in the Gateway": lambda root: (add("services/gateway/requirements.txt", "valkey==6.0.2\n")(root), add("services/gateway/app/kv.py", "import os\n\nimport valkey\n\nstore = valkey.from_url(os.environ.get('GATEWAY_KV_URL', ''))\n")(root)),
- "PO: Grafana Deployment in the kind overlay": add("deploy/kind/grafana.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: grafana\nspec:\n  template:\n    spec:\n      containers:\n        - name: grafana\n          image: grafana/grafana:11\n"),
+ "PO: Kibana Deployment in the kind overlay": add("deploy/kind/kibana.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: kibana\nspec:\n  template:\n    spec:\n      containers:\n        - name: kibana\n          image: kibana:8\n"),
  "PO: stream321.logs exchange published by the Gateway": add("services/gateway/app/logbus.py", "async def ship(channel, body):\n    ex = await channel.get_exchange('stream321.logs')\n    await ex.publish(body, routing_key='')\n"),
 "PO: Gateway response cache memo checked and filled in one function": add("services/gateway/app/memo.py", "_bodies: dict[str, bytes] = {}\n\n\nasync def get_or_fetch(key, fetch):\n    if key not in _bodies:\n        _bodies[key] = await fetch()\n    return _bodies[key]\n"),
   "PO: Gateway response cache memo on an instance dict, one method": add("services/gateway/app/memo.py", "class Pages:\n    def __init__(self, fetch):\n        self._fetch = fetch\n        self._bodies = {}\n\n    async def get(self, key):\n        if key not in self._bodies:\n            self._bodies[key] = await self._fetch(key)\n        return self._bodies[key]\n"),
@@ -394,7 +394,7 @@ EXPECT = {
     "R8": "R8-no-shared-code", "BUS": "BUS-contract", "PO: in-memory": "PO-no-dropped-tech",
     "PO: Gateway response cache": "PO-no-dropped-tech", "PO: Redis cache": "PO-no-dropped-tech",
     "PO: memcached": "PO-no-dropped-tech",
-    "PO: Grafana": "PO-no-dropped-tech", "PO: stream321.logs": "PO-no-dropped-tech",
+    "PO: Kibana": "PO-no-dropped-tech", "PO: stream321.logs": "PO-no-dropped-tech",
     "New microservice": "NO-NEW-SERVICE", "CONTROL": "R1-client",
     "R7: Gateway helper": "CONTRACT-openapi",
 }
