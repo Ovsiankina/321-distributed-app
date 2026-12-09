@@ -13,9 +13,10 @@
 > sans jamais casser l'API publique.
 >
 > **Décision du PO, 8 décembre 2026.** Le cache de la Gateway (Redis),
-> l'exchange `stream321.logs`, Logstash, Elasticsearch et Grafana sont
+> l'exchange `stream321.logs`, Logstash, Elasticsearch et Kibana sont
 > abandonnés. Les journaux restent sur la sortie standard des pods ;
-> Prometheus est le seul outil de supervision. Toutes les décisions de
+> Prometheus collecte les métriques et Grafana les affiche (Prometheus est sa
+> seule source de données). Toutes les décisions de
 > [Questions ouvertes](#questions-ouvertes) sont confirmées comme proposées.
 >
 > **Décision du PO, 8 décembre 2026 (issues #67, #68, #69).** La lecture est
@@ -295,12 +296,12 @@ Détail des manifestes : [`MIGRATION_V2.md`, section 7](architecture/MIGRATION_V
 
 ## Observabilité
 
-Prometheus est le seul outil de supervision, hors du code métier. Les journaux
-restent sur la sortie standard des pods (`kubectl logs`).
+Prometheus (collecte) et Grafana (tableau de bord, qui lit Prometheus seul) sont
+hors du code métier. Les journaux restent sur la sortie standard des pods (`kubectl logs`).
 
 | Besoin | Chemin | Outils |
 |--------|--------|--------|
-| Métriques : débit, erreurs, durées, messages en attente | Prometheus interroge `/metrics` de chaque pod, à intervalle fixe (pull) | Prometheus |
+| Métriques : débit, erreurs, durées, messages en attente | Prometheus interroge `/metrics` de chaque pod, à intervalle fixe (pull) ; Grafana les affiche | Prometheus, Grafana |
 | Journaux : ce qui s'est passé, service par service | sortie standard de chaque pod | `kubectl logs` |
 
 - **Métriques.** La Gateway, Auth, Catalog et Média exposent `/metrics`, hors

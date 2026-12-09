@@ -6,7 +6,7 @@
 > sans casser l'API actuelle. Les points de détail de la
 > [section 10](#10-décisions-de-détail-à-valider) sont confirmées (décision du
 > PO, 8 décembre 2026). Le même jour, le PO a abandonné le cache de la Gateway
-> (Redis), l'exchange `stream321.logs`, Logstash, Elasticsearch et Grafana :
+> (Redis), l'exchange `stream321.logs`, Logstash, Elasticsearch et Kibana :
 > les étapes 15 et 16 ne sont pas à faire. Le 8 décembre 2026, l'équipe a ajouté
 > le streaming adaptatif HLS, la compression à l'envoi et les vraies qualités
 > (issues #67, #68, #69) : étapes 19 à 22. Ce guide ne remplace pas le
@@ -179,9 +179,9 @@ asynchrone, déploiement Kubernetes).
 | Stockage vidéo | Un dossier HLS par vidéo. Privé au Service Média : seuls ses réplicas le montent. | Volume privé (PVC) | remplace le bind mount `datasets/videos` du Catalog |
 | Bus de messages | Le MOM : exchange topic `stream321.events`, une queue durable par service Subscriber. | RabbitMQ 3 (AMQP 0-9-1) | nouveau |
 
-Traefik (proxy inverse) et Prometheus ne sont pas des conteneurs de Stream321 :
+Traefik (proxy inverse), Prometheus et Grafana ne sont pas des conteneurs de Stream321 :
 ce sont des outils de la plateforme, décrits en 7. Cache de la Gateway, journaux
-sur le bus, Logstash, Elasticsearch et Grafana : abandonnés (décision du PO,
+sur le bus, Logstash, Elasticsearch et Kibana : abandonnés (décision du PO,
 8 décembre 2026).
 
 **Règle : aucun microservice n'appelle un autre microservice.** Les seuls appels
@@ -1119,12 +1119,14 @@ spec:
 ### 7.6 Observabilité
 
 Namespace `observability`, séparé de l'application : Prometheus se déploie, se
-redémarre et se supprime sans toucher à `stream321`. Grafana, Logstash et
-Elasticsearch sont abandonnés (décision du PO, 8 décembre 2026).
+redémarre et se supprime sans toucher à `stream321`. Grafana lit Prometheus
+seul ; Logstash, Elasticsearch et Kibana sont abandonnés (décision du PO,
+8 décembre 2026).
 
 | Objet | Nom | Rôle |
 |-------|-----|------|
 | StatefulSet + PVC + Service | `prometheus`, x1 | interroge `/metrics` et garde les séries temporelles |
+| Deployment + Service `ClusterIP` | `grafana`, x1 | tableau de bord : lit Prometheus en PromQL (`http://prometheus:9090`) ; source de données et tableaux de bord par ConfigMaps, mot de passe admin dans le Secret `observability-secrets` |
 
 **Métriques (pull).** Prometheus découvre les pods par l'API Kubernetes et
 interroge ceux qui portent l'annotation `prometheus.io/scrape: "true"`.
@@ -1153,8 +1155,9 @@ scrape_configs:
 - Un service ne connaît pas Prometheus : il ne fait que répondre. Prometheus
   arrêté, l'application fonctionne.
 
-Pas de tableau de bord : Prometheus s'interroge par son interface web, par
-`kubectl -n observability port-forward svc/prometheus 9090`. Les journaux
+Grafana n'est pas exposé par Traefik : accès interne par
+`kubectl -n observability port-forward svc/grafana 3000:3000`. Prometheus
+s'interroge aussi par son interface web (`svc/prometheus 9090`). Les journaux
 restent sur la sortie standard des pods (`kubectl logs`).
 
 ## 8. Plan de migration
