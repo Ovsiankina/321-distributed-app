@@ -948,7 +948,7 @@ restent sur la sortie standard.
 | Objet | Nom | Rôle |
 |-------|-----|------|
 | Namespace | `stream321` | isole toute l'application |
-| Namespace | `observability` | isole Prometheus (voir 7.6) |
+| Namespace | `observability` | isole Prometheus et Grafana (voir 7.6) |
 | Deployment + Service ClusterIP | `spa` (x2), `gateway` (x2), `auth` (x2), `catalog` (x2) | services sans état, sondes sur `/health` ; le Catalog n'a plus aucun volume |
 | Deployment + Service ClusterIP | `media` (x2), image construite depuis `services/upload` | Service Média, sondes sur `/health` ; seul à monter le PVC `media-videos` |
 | StatefulSet + PVC + Service | `auth-db`, `catalog-db` (MariaDB 11), `rabbitmq` (RabbitMQ 3), x1 chacun | données persistantes, une base par service |

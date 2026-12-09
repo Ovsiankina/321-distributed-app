@@ -9,7 +9,7 @@ c4rizer (proche de Structurizr) ; les diagrammes en sont générés.
 | Workspace | Contenu |
 |-----------|---------|
 | [`as-is/workspace.dsl`](as-is/workspace.dsl) | État actuel, relevé dans le code de `feature/final-stretch` (2026-12-08) et vérifié sur un cluster kind. Mêmes positions que la cible, pour comparer les vues côte à côte. Aucun écart connu à la cible ; `scripts/check_architecture.py` détecte les écarts connus à chaque PR. |
-| [`to-be/workspace.dsl`](to-be/workspace.dsl) | Architecture cible décidée : Gateway en point d'entrée unique avec `/api/v2`, bus de messages RabbitMQ (événements), Service Média (le squelette Upload étendu : réception et lecture des vidéos), un stockage par microservice et aucun stockage partagé entre services, déploiement Kubernetes avec Traefik en entrée et Prometheus dans un namespace d'observabilité. Les nouveaux conteneurs et les flux asynchrones sont distingués par des tags. |
+| [`to-be/workspace.dsl`](to-be/workspace.dsl) | Architecture cible décidée : Gateway en point d'entrée unique avec `/api/v2`, bus de messages RabbitMQ (événements), Service Média (le squelette Upload étendu : réception et lecture des vidéos), un stockage par microservice et aucun stockage partagé entre services, déploiement Kubernetes avec Traefik en entrée, Prometheus et Grafana dans un namespace d'observabilité. Les nouveaux conteneurs et les flux asynchrones sont distingués par des tags. |
 
 La référence contraignante est [`../ARCHITECTURE.md`](../ARCHITECTURE.md) : elle
 fixe les règles et résume la cible. Les workspaces en sont la vue en diagrammes.
@@ -23,7 +23,7 @@ qui relie aussi la cible à la théorie du cours (section 2).
 |--------|---------|------|
 | C1, contexte système | oui | `asis-c1`, `tobe-c1` |
 | C2, conteneurs | oui | `asis-c2`, `asis-c2-mom`, `tobe-c2`, `tobe-c2-mom` (flux asynchrone seul) |
-| Déploiement (diagramme complémentaire) | oui | `asis-k8s` (Prometheus seul en observabilité) ; `tobe-k8s` : cluster Kubernetes ; namespace `stream321` (Traefik en entrée, PVC `media-videos` monté par le seul Deployment `media`) ; namespace `observability` (Prometheus) |
+| Déploiement (diagramme complémentaire) | oui | `asis-k8s` (Prometheus seul en observabilité) ; `tobe-k8s` : cluster Kubernetes ; namespace `stream321` (Traefik en entrée, PVC `media-videos` monté par le seul Deployment `media`) ; namespace `observability` (Prometheus et Grafana) |
 | C3, composants | non, par choix | |
 | C4, code | non, par choix | |
 

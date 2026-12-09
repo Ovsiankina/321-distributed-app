@@ -259,7 +259,7 @@ publie `video.rejected`, Média supprime le dossier HLS.
 ## Déploiement
 
 Cible : un cluster Kubernetes et deux namespaces. `stream321` héberge les neuf
-conteneurs et Traefik ; `observability` héberge Prometheus. Kubernetes n'est pas un conteneur C4 : c'est l'environnement qui
+conteneurs et Traefik ; `observability` héberge Prometheus et Grafana. Kubernetes n'est pas un conteneur C4 : c'est l'environnement qui
 héberge les conteneurs.
 
 ![Déploiement Kubernetes](architecture/to-be/diagrams/tobe-k8s.svg)
@@ -279,6 +279,7 @@ Namespace `observability` :
 | Objet | Nom | Remarque |
 |-------|-----|----------|
 | StatefulSet + PVC + Service, 1 réplica | `prometheus` | collecte et garde les métriques |
+| Deployment + Service ClusterIP, 1 réplica | `grafana` | tableau de bord, lit Prometheus ; sans volume |
 
 - Le Service de Traefik est le seul de type `LoadBalancer`. Tous les autres
   sont `ClusterIP` ; aucun n'est de type `NodePort`.
@@ -286,7 +287,7 @@ Namespace `observability` :
   inverse : il reçoit le trafic externe, termine TLS et répartit la charge
   entre les réplicas. La Gateway garde les tâches applicatives : JWT, routage
   `/api/v2`. Traefik n'envoie `/api` qu'à la Gateway (R1).
-- Prometheus n'est pas exposé par Traefik : on y accède depuis le cluster
+- Ni Prometheus ni Grafana ne sont exposés par Traefik : on y accède depuis le cluster
   (`kubectl port-forward`).
 - Chaque service garde son `Dockerfile` et son `docker-compose.yml`, qui
   servent à le développer seul.
