@@ -255,7 +255,7 @@ def test_contract_catch_all_proxy_covers_spec(tmp_path):
 
 @pytest.mark.parametrize("name,line", [
     ("requirements.txt", "redis==5\n"),
-    ("package.json", '{"dependencies": {"ioredis": "1", "grafana": "1"}}\n'),
+    ("package.json", '{"dependencies": {"ioredis": "1", "kibana": "1"}}\n'),
     ("Dockerfile", "RUN pip install elasticsearch\n"),
     ("docker-compose.yml", "image: kibana:8\n"),
     ("k8s/a.yaml", "image: logstash\n"),
@@ -264,7 +264,7 @@ def test_po_dropped_tech_in_files(tmp_path, name, line):
     bad_and_good(
         tmp_path, "PO-no-dropped-tech",
         {name: line},
-        {name: '{"name": "x"}\n' if name.endswith("json") else "# no redis here, grafana neither\nfastapi\n",
+        {name: '{"name": "x"}\n' if name.endswith("json") else "# no redis here, kibana neither\nfastapi\n",
          "docs/x.md": "redis cloudflare\n",
          "scripts/check.py": "redis\n"},
     )
@@ -783,7 +783,7 @@ def test_bus_durable_required(tmp_path, call):
 def test_po_deploy_dir_and_logs_exchange(tmp_path):
     bad_and_good(
         tmp_path, "PO-no-dropped-tech",
-        {"deploy/kind/g.yaml": "image: grafana/grafana:11\n"},
+        {"deploy/kind/g.yaml": "image: kibana:8\n"},
         {"deploy/kind/g.yaml": "image: prom/prometheus\n"},
     )
     assert check(tmp_path / "logs", "PO-no-dropped-tech", {"services/auth/app/x.py": "ex = get_exchange('stream321.logs')\n"})
@@ -909,7 +909,7 @@ def test_no_new_service(tmp_path):
     )
     bad_and_good(
         tmp_path / "wl", "NO-NEW-SERVICE",
-        {"deploy/kind/g.yaml": wl.format(n="grafana")},
+        {"deploy/kind/g.yaml": wl.format(n="kibana")},
         {"k8s/apps/media.yaml": wl.format(n="media")},
     )
     pod = "kind: Deployment\nmetadata:\n  name: catalog\nspec:\n  template:\n    spec:\n      {k}:\n        - name: {c}\n          ports:\n            - name: http\n"

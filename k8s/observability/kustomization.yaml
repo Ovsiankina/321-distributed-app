@@ -7,3 +7,5 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - prometheus.yaml
+  - grafana-dashboards.yaml
+  - grafana.yaml

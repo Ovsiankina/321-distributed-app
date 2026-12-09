@@ -22,11 +22,11 @@ SERVICE_DIRS = {"auth", "catalog", "gateway", "rabbitmq", "upload"}
 WORKLOADS = {
     "auth": {"auth"}, "catalog": {"catalog"}, "gateway": {"gateway"}, "media": {"media"}, "spa": {"spa"},
     "traefik": {"traefik"}, "auth-db": {"mariadb"}, "catalog-db": {"mariadb"}, "rabbitmq": {"rabbitmq"},
-    "prometheus": {"prometheus"},
+    "prometheus": {"prometheus"}, "grafana": {"grafana"},
 }
 QUEUE_PREFIX = {"auth": "auth.", "catalog": "catalog.", "upload": "media."}
 APP_DIRS = ("services/*/app/**/*.py",)
-DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "grafana", "cloudflare", "valkey", r"stream321\.logs", "memcached?", "pymemcache", "async[-_]lru", "aiocache")
+DROPPED = ("redis", "logstash", "elasticsearch", "kibana", "cloudflare", "valkey", r"stream321\.logs", "memcached?", "pymemcache", "async[-_]lru", "aiocache")
 ROUTING_KEYS = {"video.uploaded", "video.published", "video.removed", "video.rejected"}
 EXCHANGE = "stream321.events"
 
