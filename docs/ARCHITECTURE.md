@@ -365,6 +365,18 @@ pas à « corriger » sans décision d'équipe :
   autre qualité sans nouvel envoi. L'échelle se limite à 360p et 720p ; pas de
   1080p, pas de DASH, pas de CDN.
 - Pas de journaux centralisés, pas de traces distribuées, pas d'alertes, pas de NetworkPolicy.
+- **Faille de sécurité connue (développement seulement).** Les
+  `docker-compose.yml` de Auth, Catalog et Média publient les ports 8001 à 8003
+  sur toutes les interfaces de la machine, pour que la Gateway les atteigne.
+  Les services font confiance à `X-User-Id` et `X-Channel-Id` (R7) : qui
+  atteint ces ports peut donc se faire passer pour n'importe quel compte. Ne
+  lancer ces fichiers que sur un réseau de confiance. La cible Kubernetes n'est
+  pas concernée : les Services y sont de type `ClusterIP`.
+- Limite très mineure : si Catalog n'a encore jamais démarré, sa queue
+  n'existe pas. Le `video.uploaded` publié par Média est alors renvoyé par le
+  Broker, et Média supprime la vidéo après avoir répondu `202`. Cela ne touche
+  qu'un cluster neuf ; dès que chaque service a démarré une fois, l'ordre de
+  démarrage n'a plus d'importance.
 
 Liste complète et justifications :
 [`MIGRATION_V2.md`, section 9](architecture/MIGRATION_V2.md#9-limites-acceptées-et-hors-périmètre).
