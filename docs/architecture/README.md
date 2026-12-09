@@ -23,7 +23,7 @@ qui relie aussi la cible à la théorie du cours (section 2).
 |--------|---------|------|
 | C1, contexte système | oui | `asis-c1`, `tobe-c1` |
 | C2, conteneurs | oui | `asis-c2`, `asis-c2-mom`, `tobe-c2`, `tobe-c2-mom` (flux asynchrone seul) |
-| Déploiement (diagramme complémentaire) | oui | `asis-k8s` (Prometheus seul en observabilité) ; `tobe-k8s` : cluster Kubernetes ; namespace `stream321` (Traefik en entrée, PVC `media-videos` monté par le seul Deployment `media`) ; namespace `observability` (Prometheus et Grafana) |
+| Déploiement (diagramme complémentaire) | oui | `asis-k8s` (Prometheus et Grafana en observabilité) ; `tobe-k8s` : cluster Kubernetes ; namespace `stream321` (Traefik en entrée, PVC `media-videos` monté par le seul Deployment `media`) ; namespace `observability` (Prometheus et Grafana) |
 | C3, composants | non, par choix | |
 | C4, code | non, par choix | |
 

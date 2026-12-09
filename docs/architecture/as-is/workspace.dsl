@@ -19,7 +19,7 @@
 //   c4rizer lint docs/architecture/as-is/workspace.dsl
 //   c4rizer render docs/architecture/as-is/workspace.dsl -o docs/architecture/as-is/diagrams
 
-workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /api/v2 seule, trois microservices reliés par RabbitMQ, déploiement Kubernetes derrière Traefik avec Prometheus." {
+workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /api/v2 seule, trois microservices reliés par RabbitMQ, déploiement Kubernetes derrière Traefik avec Prometheus et Grafana." {
 
     model {
         visitor = person "Visiteur" "Anonyme : parcourt, recherche et regarde des vidéos sans compte."
@@ -64,7 +64,10 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
 
         prod = deploymentEnvironment "Production" {
             cluster = deploymentNode "Cluster Kubernetes" "Base k8s/ (l'overlay deploy/kind réduit Traefik et Média à 1 réplica, PVC RWO). Services ClusterIP, sauf Traefik." "Kubernetes" {
-                obs = deploymentNode "observability" "Namespace d'observabilité : Prometheus seulement." "Namespace" {
+                obs = deploymentNode "observability" "Namespace d'observabilité : Prometheus et Grafana." "Namespace" {
+                    grafanaDep = deploymentNode "grafana" "Pod sans état, sans volume : source de données et tableaux de bord fournis par ConfigMap." "Deployment" {
+                        grafana = infrastructureNode "Grafana" "Tableaux de bord des métriques ; lit Prometheus seul. Accès par port-forward." "Grafana" "Observability"
+                    }
                     prometheusSts = deploymentNode "prometheus" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
                         prometheus = infrastructureNode "Prometheus" "Découvre les pods par l'API Kubernetes et interroge /metrics de chacun (pull)." "Prometheus" "Observability"
                     }
@@ -118,6 +121,7 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
             }
             ingress -> spaPod "Route / vers la SPA" "HTTP"
             ingress -> gatewayPod "Route /api vers la passerelle" "HTTP"
+            grafana -> prometheus "Interroge les métriques" "HTTP (PromQL)"
             prometheus -> gatewayPod "Collecte /metrics" "HTTP (pull)"
             prometheus -> ingress "Collecte /metrics" "HTTP (pull)"
             prometheus -> brokerPod "Collecte /metrics (files, messages en attente)" "HTTP (pull)"
@@ -162,7 +166,7 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
 
         deployment stream321 "Production" "asis-k8s" "Déploiement Kubernetes de Stream321, état actuel" {
             title "Stream321 - déploiement Kubernetes (as-is)"
-            subtitle "Namespace stream321 : Deployments sans état, StatefulSets avec PVC, Services ClusterIP ; Traefik seule entrée. Namespace observability : Prometheus."
+            subtitle "Namespace stream321 : Deployments sans état, StatefulSets avec PVC, Services ClusterIP ; Traefik seule entrée. Namespace observability : Prometheus et Grafana."
             include *
             maxCrossings 0
             labelWidth 20
@@ -178,6 +182,7 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
             at catalogDbPod 1020 960
             at mediaVol 1650 960
             at brokerPod 1250 600
+            at grafana 2440 1300
             at prometheus 2440 1640
             anchor gatewayPod -> authPod to bottom
             anchor gatewayPod -> catalogPod to bottom
@@ -185,6 +190,7 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
             size gatewayPod 1600 160
             size brokerPod 1500 140
             line gatewayPod -> mediaPod position 41
+            anchor grafana -> prometheus from bottom 90 to top 90
             anchor prometheus -> gatewayPod from left to right
             anchor prometheus -> brokerPod from left 20 to right 85
             via prometheus -> brokerPod 2160 1600 2160 650
