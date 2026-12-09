@@ -109,19 +109,67 @@ chaîne. Mot de passe commun :
 Un compte créé par `POST /api/v2/auth/register` n'a pas de chaîne : il peut
 lire et gérer ses favoris, pas envoyer de vidéo.
 
-### Grafana et Prometheus
+## Outils de développement
 
-Ni l'un ni l'autre n'est exposé par Traefik : on passe par `kubectl port-forward`.
+Traefik n'expose que l'application et `/api`. Le reste s'atteint par
+`kubectl port-forward` (la commande reste au premier plan : un terminal par
+outil, `Ctrl+C` pour fermer).
+
+| Outil | Commande | Adresse | Identifiants |
+| --- | --- | --- | --- |
+| Grafana | `kubectl -n observability port-forward svc/grafana 3000:3000` | <http://localhost:3000> | `admin` / mot de passe choisi à l'étape 5 |
+| Prometheus | `kubectl -n observability port-forward svc/prometheus 9090` | <http://localhost:9090> (cibles : `/targets`) | aucun |
+| RabbitMQ (console) | `kubectl -n stream321 port-forward pod/rabbitmq-0 15672` | <http://localhost:15672> | `AMQP_USER` / `AMQP_PASSWORD` de `k8s/secret.yaml` |
+| Base Auth | `kubectl -n stream321 exec -it auth-db-0 -- sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE"'` | client `mariadb` dans le pod | lus dans le pod, rien à saisir |
+| Base Catalog | même commande avec `catalog-db-0` | client `mariadb` dans le pod | lus dans le pod, rien à saisir |
+
+- Grafana a déjà sa source Prometheus et ses tableaux de bord : rien à
+  configurer. Mot de passe oublié :
+  `kubectl -n observability get secret observability-secrets -o jsonpath='{.data.grafana-admin-password}' | base64 -d`.
+- La console RabbitMQ n'est pas publiée par le Service `rabbitmq` (ports 5672
+  et 15692 seulement) : le port-forward vise donc le pod `rabbitmq-0`.
+- Journaux d'un service : `kubectl -n stream321 logs -f deploy/<service>`
+  (`gateway`, `auth`, `catalog`, `media`, `spa`, `traefik`).
+- Métriques, tableaux de bord et requêtes PromQL :
+  [k8s/observability/README.md](k8s/observability/README.md).
+
+## Redéployer après un changement de code
+
+kind ne voit pas les images de la machine : il faut les reconstruire, les
+recharger dans le cluster, puis redémarrer les pods (le tag `:dev` ne change
+pas, Kubernetes ne relance donc rien de lui-même).
 
 ```bash
-kubectl -n observability port-forward svc/grafana 3000:3000
+docker build -t stream321/catalog:dev services/catalog   # le ou les services modifiés
+kind load docker-image --name stream321 stream321/catalog:dev
+kubectl -n stream321 rollout restart deploy/catalog
+kubectl -n stream321 rollout status deploy/catalog
 ```
 
-Ouvrir <http://localhost:3000>, utilisateur `admin`, mot de passe celui choisi
-à l'étape 5 (clé `grafana-admin-password` du Secret `observability-secrets`).
+Correspondance image / dossier : `spa` ← `frontend`, `gateway`, `auth`,
+`catalog` ← `services/<nom>`, `media` ← `services/upload`. Après un changement
+des manifestes : `kubectl apply -k deploy/kind` (ou `kubectl apply -k
+k8s/observability` pour Prometheus et Grafana).
+
+## Arrêter
 
 ```bash
-kubectl -n observability port-forward svc/prometheus 9090
+kind delete cluster --name stream321
 ```
 
-Prometheus est alors sur <http://localhost:9090>.
+Le cluster, les bases, la file RabbitMQ, les vidéos et le Secret Grafana sont
+supprimés. Pour relancer, reprendre à l'étape 4 : les images,
+`k8s/secret.yaml` et `k8s/tls/` restent sur la machine.
+
+## Dépannage
+
+| Symptôme | Cause et solution |
+| --- | --- |
+| `kind create cluster` échoue sur le port 80 ou 8443 | Un autre programme l'occupe (`ss -ltnp \| grep -E ':(80\|8443) '`). L'arrêter, ou changer `hostPort` dans `k8s/kind-config.yaml`. |
+| Pod en `ErrImagePull` ou `ImagePullBackOff` | Image absente du cluster : refaire `kind load docker-image --name stream321 ...`. |
+| `auth` ou `catalog` en `CrashLoopBackOff` au démarrage | Leur base démarre encore ; attendre `kubectl -n stream321 wait --for=condition=Ready pod --all --timeout=300s`. Sinon : `kubectl -n stream321 logs deploy/<service>`. |
+| Pod `grafana` en `CreateContainerConfigError` | Secret `observability-secrets` absent : le créer (étape 5), puis `kubectl -n observability rollout restart deploy/grafana`. |
+| Connexion impossible avec un compte de test | Un compte déjà existant garde son mot de passe d'origine : repartir d'un cluster neuf (voir *Arrêter*). |
+| Mot de passe changé dans `k8s/secret.yaml` sans effet | MariaDB et RabbitMQ ne le lisent qu'à la création du volume : repartir d'un cluster neuf. |
+| Catalogue vide | Normal sur un cluster neuf : charger le [jeu de démonstration](k8s/README.md#jeu-de-démonstration). |
+| Code modifié, application inchangée | Voir [Redéployer après un changement de code](#redéployer-après-un-changement-de-code). |
