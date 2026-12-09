@@ -1147,7 +1147,7 @@ scrape_configs:
 | Cible | Port, chemin | Ce qu'on y lit |
 |-------|--------------|----------------|
 | `gateway`, `auth`, `catalog`, `media` | port du service, `/metrics` | requêtes, erreurs et durées par route |
-| `rabbitmq` | 15692, `/metrics` (plugin `rabbitmq_prometheus`) | messages en attente par queue |
+| `rabbitmq` | 15692, `/metrics/per-object` (plugin `rabbitmq_prometheus`) | messages en attente par queue |
 | `traefik` | port de métriques | requêtes par entrée et par service, pods retirés |
 
 - Le ServiceAccount de Prometheus a le droit de lister les pods de
