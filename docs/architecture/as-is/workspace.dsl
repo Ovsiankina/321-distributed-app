@@ -29,13 +29,19 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
         stream321 = softwareSystem "Stream321" "Plateforme de streaming vidéo." {
             spa = container "Application web" "SPA : accueil, recherche, lecteur, connexion, favoris, upload. N'appelle que /api/v2." "React, TypeScript, servie par nginx" "WebApp"
             gateway = container "API Gateway" "Point d'entrée unique : /api/v2 vers Auth, Catalog et Média (JWT validé, Range relayé)." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway"
-            auth = container "Service Auth" "Comptes, JWT (Ed25519), favoris ; garde video_refs, copie locale des vidéos tenue par le bus." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Evenements"
-            authDb = container "Base Auth" "Tables users, favorites, video_refs et processed_events." "MariaDB 11" "Database"
-            catalog = container "Service Catalog" "Métadonnées, recherche, miniatures en base. Consomme video.uploaded ; publie published, removed, rejected." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Evenements"
-            catalogDb = container "Base Catalog" "Tables videos (miniature en colonne thumbnail_jpeg), tags et processed_events." "MariaDB 11" "Database"
-            media = container "Service Média" "Code dans services/upload. Reçoit (202), crée la miniature, publie video.uploaded, sert les MP4 (206)." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Evenements"
+            group "Auth" {
+                auth = container "Service Auth" "Comptes, JWT (Ed25519), favoris ; garde video_refs, copie locale des vidéos tenue par le bus." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Evenements"
+                authDb = container "Base Auth" "Tables users, favorites, video_refs et processed_events." "MariaDB 11" "Database"
+            }
+            group "Catalog" {
+                catalog = container "Service Catalog" "Métadonnées, recherche, miniatures en base. Consomme video.uploaded ; publie published, removed, rejected." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Evenements"
+                catalogDb = container "Base Catalog" "Tables videos (miniature en colonne thumbnail_jpeg), tags et processed_events." "MariaDB 11" "Database"
+            }
+            group "Média" {
+                media = container "Service Média" "Code dans services/upload. Reçoit (202), crée la miniature, publie video.uploaded, sert les MP4 (206)." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Evenements"
+                videoStore = container "Stockage vidéo" "Fichiers MP4, privés au Service Média." "Volume media-videos (PVC dans Kubernetes)" "Storage"
+            }
             broker = container "Bus de messages" "MOM : exchange stream321.events, une file durable par abonné. Journaux sur la sortie standard des pods." "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Evenements"
-            videoStore = container "Stockage vidéo" "Fichiers MP4, privés au Service Média." "Volume media-videos (PVC dans Kubernetes)" "Storage"
         }
 
         visitor -> spa "Parcourt, recherche et regarde des vidéos" "HTTPS"

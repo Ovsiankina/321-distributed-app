@@ -24,6 +24,9 @@
 // Chaque stockage a un seul service propriétaire (une base par microservice) :
 // Base Auth -> Auth, Base Catalog -> Catalog, Stockage vidéo -> Média,
 // Cache -> Passerelle.
+// Vue tobe-c2 : chaque microservice et son stockage sont dans un même groupe
+// (Auth, Catalog, Média), comme dans le cours 01 : données, logique et API
+// appartiennent au même service.
 // Mise en ligne = SAGA par chorégraphie : Média réencode la vidéo en HLS puis
 // publie video.uploaded, Catalog publie video.published (ou video.rejected, et
 // Média supprime le dossier HLS).
@@ -70,14 +73,20 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
         stream321 = softwareSystem "Stream321" "Plateforme de streaming vidéo : catalogue, lecture, favoris et mise en ligne de vidéos." {
             spa = container "Application web" "SPA : accueil, recherche, lecteur, connexion, favoris, upload. N'appelle que /api/v2." "React, TypeScript, servie par nginx" "WebApp"
             gateway = container "API Gateway" "Point d'entrée unique : route /api/v2 vers Auth, Catalog et Média (JWT validé, corps relayés en flux)." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway"
-            auth = container "Service Auth" "Comptes, émission des JWT (Ed25519), favoris ; garde une copie locale des vidéos connues." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Service,Evenements"
-            authDb = container "Base Auth" "Tables users, favorites et video_refs (copie alimentée par les événements)." "MariaDB 11" "Database"
-            catalog = container "Service Catalog" "Métadonnées, recherche et miniatures (stockées en base) ; valide les vidéos annoncées par le bus." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Service,Evenements"
-            catalogDb = container "Base Catalog" "Tables videos (dont miniatures) et tags." "MariaDB 11" "Database"
-            media = container "Service Média" "Reçoit les vidéos (202), les réencode en HLS 360p et 720p, publie video.uploaded ; sert le flux HLS." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Service,Evenements"
+            group "Auth" {
+                auth = container "Service Auth" "Comptes, émission des JWT (Ed25519), favoris ; garde une copie locale des vidéos connues." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Service,Evenements"
+                authDb = container "Base Auth" "Tables users, favorites et video_refs (copie alimentée par les événements)." "MariaDB 11" "Database"
+            }
+            group "Catalog" {
+                catalog = container "Service Catalog" "Métadonnées, recherche et miniatures (stockées en base) ; valide les vidéos annoncées par le bus." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Service,Evenements"
+                catalogDb = container "Base Catalog" "Tables videos (dont miniatures) et tags." "MariaDB 11" "Database"
+            }
+            group "Média" {
+                media = container "Service Média" "Reçoit les vidéos (202), les réencode en HLS 360p et 720p, publie video.uploaded ; sert le flux HLS." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Service,Evenements"
+                videoStore = container "Stockage vidéo" "Dossiers HLS (playlists et segments), privés au Service Média (partagés seulement entre ses réplicas)." "Volume privé (PVC)" "Storage"
+            }
             broker = container "Bus de messages" "MOM : exchange stream321.events (une file durable par abonné) ; stream321.logs (journaux, non implémenté)." "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Nouveau,Evenements"
-            cache = container "Cache de la passerelle" "Non implémenté. Copies temporaires des lectures publiques du catalogue, expiration courte (TTL). Privé à la passerelle." "Redis 7" "Nouveau,Cache,NonImplemente"
-            videoStore = container "Stockage vidéo" "Dossiers HLS (playlists et segments), privés au Service Média (partagés seulement entre ses réplicas)." "Volume privé (PVC)" "Storage"
+            cache = container "Cache de la passerelle" "Non implémenté. Copies à durée courte (TTL) des lectures publiques du catalogue." "Redis 7" "Nouveau,Cache,NonImplemente"
         }
 
         // Personnes -> SPA
