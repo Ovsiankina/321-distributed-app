@@ -33,11 +33,12 @@ Toutes les commandes se lancent depuis la racine du dépôt. Le détail de chaqu
 
 2. Créer le secret : copier `k8s/config/secret.example.yaml` vers
    `k8s/secret.yaml` (non versionné), remplacer les mots de passe et les deux
-   PEM. La paire Ed25519 se génère avec `openssl genpkey -algorithm ed25519`
+   PEM (coller chaque PEM complet, lignes `BEGIN` et `END` comprises,
+   indenté de 4 espaces sous le `|` YAML, comme dans le fichier d'exemple). La paire Ed25519 se génère avec `openssl genpkey -algorithm ed25519`
    puis `openssl pkey -pubout` (voir [services/auth/README.md](services/auth/README.md)) :
    la clé privée va dans `AUTH_JWT_PRIVATE_KEY`, la publique dans
    `GATEWAY_JWT_PUBLIC_KEY`. Le mot de passe AMQP ne doit pas contenir
-   `@`, `:`, `/` ni `#`.
+   `@`, `:`, `/`, `#` ni `%`.
 
 3. Générer le certificat TLS autosigné :
 
@@ -52,13 +53,13 @@ Toutes les commandes se lancent depuis la racine du dépôt. Le détail de chaqu
 
    ```bash
    kind create cluster --config k8s/kind-config.yaml
-   kind load docker-image stream321/spa:dev stream321/gateway:dev stream321/auth:dev stream321/catalog:dev stream321/media:dev
+   kind load docker-image --name stream321 stream321/spa:dev stream321/gateway:dev stream321/auth:dev stream321/catalog:dev stream321/media:dev
    kubectl apply -f k8s/namespace.yaml
    kubectl apply -f k8s/secret.yaml
    kubectl -n stream321 create secret tls stream321-tls --cert=k8s/tls/tls.crt --key=k8s/tls/tls.key
    kubectl apply -k deploy/kind
    kubectl -n stream321 rollout status deploy/traefik
-   kubectl -n stream321 wait --for=condition=Ready pod --all
+   kubectl -n stream321 wait --for=condition=Ready pod --all --timeout=300s
    ```
 
    Au premier démarrage, `auth`, `catalog` et `rabbitmq-0` redémarrent
@@ -69,7 +70,7 @@ Toutes les commandes se lancent depuis la racine du dépôt. Le détail de chaqu
    ```bash
    kubectl apply -f k8s/observability/namespace.yaml
    kubectl -n observability create secret generic observability-secrets \
-     --from-literal=grafana-admin-password=<choisir un mot de passe>
+     --from-literal=grafana-admin-password='<mot-de-passe>'
    kubectl apply -k k8s/observability
    ```
 
@@ -90,7 +91,8 @@ Toutes les commandes se lancent depuis la racine du dépôt. Le détail de chaqu
 
 Définis dans [services/auth/fixtures/users.json](services/auth/fixtures/users.json)
 et créés au démarrage de `auth`. Tous ont une chaîne, donc tous sont créateurs
-et peuvent envoyer des vidéos. Il n'y a pas d'autre rôle. Mot de passe commun :
+et peuvent envoyer des vidéos. Il n'y a pas de rôle administrateur : un compte est créateur s'il a une
+chaîne. Mot de passe commun :
 `demo1234`. Un compte déjà existant garde son mot de passe d'origine.
 
 | Email | Rôle | Mot de passe |
