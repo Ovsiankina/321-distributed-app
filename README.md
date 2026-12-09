@@ -67,9 +67,10 @@ Toutes les commandes se lancent depuis la racine du dépôt. Le détail de chaqu
 5. Observabilité (Prometheus, Grafana), dans son propre namespace :
 
    ```bash
-   kubectl apply -k k8s/observability
+   kubectl apply -f k8s/observability/namespace.yaml
    kubectl -n observability create secret generic observability-secrets \
      --from-literal=grafana-admin-password=<choisir un mot de passe>
+   kubectl apply -k k8s/observability
    ```
 
 6. Vidéos de démonstration : sur un cluster neuf, le catalogue est vide
