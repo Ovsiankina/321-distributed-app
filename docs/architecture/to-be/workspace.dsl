@@ -18,7 +18,7 @@
 //              du PO, 8 décembre 2026) : Redis, Logstash, Elasticsearch et les
 //              flux qui les touchent. Fond gris clair, bordure grise ; le mot
 //              « Non implémenté » ouvre aussi leur description. Grafana, lui,
-//              sera réalisé : il n'a pas ce tag.
+//              est réalisé : il n'a pas ce tag.
 // Aucune relation ne va d'un microservice à un autre : les services ne parlent
 // qu'à la passerelle (qui les appelle), à leur propre stockage et au bus.
 // Chaque stockage a un seul service propriétaire (une base par microservice) :
@@ -51,7 +51,7 @@
 //              Traefik, de la passerelle et de RabbitMQ sont tracées : celles
 //              des services croiseraient les autres lignes (comme ConfigMap et
 //              Secret, utilisés par tous les pods sans flèche).
-//   Grafana  : lit Prometheus (à réaliser) et Elasticsearch (non implémenté) ;
+//   Grafana  : lit Prometheus (réalisé) et Elasticsearch (non implémenté) ;
 //              pas de Kibana. Accès interne (port-forward), non exposé par
 //              Traefik.
 //

@@ -29,10 +29,13 @@ Copier `k8s/config/secret.example.yaml` vers `k8s/secret.yaml`, remplir les mots
 ```bash
 kubectl apply -f k8s/secret.yaml
 kubectl apply -k k8s/
+kubectl apply -f k8s/observability/namespace.yaml
+kubectl -n observability create secret generic observability-secrets \
+  --from-literal=grafana-admin-password='<mot-de-passe>'
 kubectl apply -k k8s/observability/
 ```
 
-`k8s/observability/` est un kustomize à part (namespace `observability`, Prometheus) : `kubectl apply -k k8s/` ne l'installe pas.
+`k8s/observability/` est un kustomize à part (namespace `observability`, Prometheus et Grafana) : `kubectl apply -k k8s/` ne l'installe pas.
 
 La paire Ed25519 du JWT se génère comme dans `services/auth/README.md` (`openssl genpkey -algorithm ed25519`, puis `openssl pkey -pubout`). La clé privée va dans `AUTH_JWT_PRIVATE_KEY`, la publique dans `GATEWAY_JWT_PUBLIC_KEY`.
 
@@ -98,11 +101,14 @@ contrôleur de LoadBalancer, donc Traefik passe à un réplica qui écoute le po
 ```bash
 kind create cluster --config k8s/kind-config.yaml
 # kind installe déjà la classe de stockage standard (local-path).
-kind load docker-image stream321/spa:dev stream321/gateway:dev stream321/auth:dev stream321/catalog:dev stream321/media:dev
+kind load docker-image --name stream321 stream321/spa:dev stream321/gateway:dev stream321/auth:dev stream321/catalog:dev stream321/media:dev
 kubectl apply -f k8s/namespace.yaml
 kubectl apply -f k8s/secret.yaml
 kubectl -n stream321 create secret tls stream321-tls --cert=k8s/tls/tls.crt --key=k8s/tls/tls.key
 kubectl apply -k deploy/kind
+kubectl apply -f k8s/observability/namespace.yaml
+kubectl -n observability create secret generic observability-secrets \
+  --from-literal=grafana-admin-password='<mot-de-passe>'
 kubectl apply -k k8s/observability/
 kubectl -n stream321 rollout status deploy/traefik
 ```
