@@ -86,7 +86,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
                 videoStore = container "Stockage vidéo" "Dossiers HLS (playlists et segments), privés au Service Média (partagés seulement entre ses réplicas)." "Volume privé (PVC)" "Storage"
             }
             broker = container "Bus de messages" "MOM : exchange stream321.events (une file durable par abonné) ; stream321.logs (journaux, non implémenté)." "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Nouveau,Evenements"
-            cache = container "Cache de la passerelle" "Non implémenté. Copies temporaires des lectures publiques du catalogue, expiration courte (TTL). Privé à la passerelle." "Redis 7" "Nouveau,Cache,NonImplemente"
+            cache = container "Cache de la passerelle" "Non implémenté. Copies à durée courte (TTL) des lectures publiques du catalogue." "Redis 7" "Nouveau,Cache,NonImplemente"
         }
 
         // Personnes -> SPA
