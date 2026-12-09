@@ -81,32 +81,38 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
                         instances 2
                         gatewayPod = containerInstance gateway
                     }
-                    authDep = deploymentNode "auth" "Sondes readiness et liveness sur /health." "Deployment" {
-                        instances 2
-                        authPod = containerInstance auth
+                    svcAuth = deploymentNode "Auth" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
+                        authDep = deploymentNode "auth" "Sondes readiness et liveness sur /health." "Deployment" {
+                            instances 2
+                            authPod = containerInstance auth
+                        }
+                        authDbSts = deploymentNode "auth-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
+                            instances 1
+                            authDbPod = containerInstance authDb
+                        }
                     }
-                    catalogDep = deploymentNode "catalog" "Sondes readiness et liveness sur /health ; aucun volume." "Deployment" {
-                        instances 2
-                        catalogPod = containerInstance catalog
+                    svcCatalog = deploymentNode "Catalog" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
+                        catalogDep = deploymentNode "catalog" "Sondes readiness et liveness sur /health ; aucun volume." "Deployment" {
+                            instances 2
+                            catalogPod = containerInstance catalog
+                        }
+                        catalogDbSts = deploymentNode "catalog-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
+                            instances 1
+                            catalogDbPod = containerInstance catalogDb
+                        }
                     }
-                    mediaDep = deploymentNode "media" "Deux réplicas qui partagent le PVC media-videos." "Deployment" {
-                        instances 2
-                        mediaPod = containerInstance media
-                    }
-                    authDbSts = deploymentNode "auth-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        instances 1
-                        authDbPod = containerInstance authDb
-                    }
-                    catalogDbSts = deploymentNode "catalog-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        instances 1
-                        catalogDbPod = containerInstance catalogDb
+                    svcMedia = deploymentNode "Média" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
+                        mediaDep = deploymentNode "media" "Deux réplicas qui partagent le PVC media-videos." "Deployment" {
+                            instances 2
+                            mediaPod = containerInstance media
+                        }
+                        mediaPvc = deploymentNode "media-videos" "Monté uniquement par le Deployment media." "PVC ReadWriteMany" {
+                            mediaVol = containerInstance videoStore
+                        }
                     }
                     rabbitSts = deploymentNode "rabbitmq" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
                         instances 1
                         brokerPod = containerInstance broker
-                    }
-                    mediaPvc = deploymentNode "media-videos" "Monté uniquement par le Deployment media." "PVC ReadWriteMany" {
-                        mediaVol = containerInstance videoStore
                     }
                 }
             }
@@ -164,20 +170,20 @@ workspace "Stream321 (as-is)" "Architecture actuelle de Stream321 : passerelle /
             at secret 90 2120
             at ingress 1510 1970
             at spaPod 790 1960
-            at gatewayPod 1130 1640
+            at gatewayPod 1200 1640
             at authDbPod 370 950
             at authPod 550 1250
-            at catalogPod 1140 1260
-            at mediaPod 1670 1250
-            at catalogDbPod 960 960
-            at mediaVol 1490 960
-            at brokerPod 1190 600
+            at catalogPod 1200 1260
+            at mediaPod 1830 1250
+            at catalogDbPod 1020 960
+            at mediaVol 1650 960
+            at brokerPod 1250 600
             at prometheus 2440 1640
             anchor gatewayPod -> authPod to bottom
             anchor gatewayPod -> catalogPod to bottom
             anchor gatewayPod -> mediaPod to bottom
-            size gatewayPod 1500 160
-            size brokerPod 1400 140
+            size gatewayPod 1600 160
+            size brokerPod 1500 140
             line gatewayPod -> mediaPod position 41
             anchor prometheus -> gatewayPod from left to right
             anchor prometheus -> brokerPod from left 20 to right 85

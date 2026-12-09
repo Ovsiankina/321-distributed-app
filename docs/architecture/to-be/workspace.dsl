@@ -27,6 +27,9 @@
 // Vue tobe-c2 : chaque microservice et son stockage sont dans un même groupe
 // (Auth, Catalog, Média), comme dans le cours 01 : données, logique et API
 // appartiennent au même service.
+// Vue tobe-k8s : même regroupement, par un nœud « Microservice » autour du
+// Deployment et de son stockage. Ce nœud est logique : ce n'est pas un objet
+// Kubernetes.
 // Mise en ligne = SAGA par chorégraphie : Média réencode la vidéo en HLS puis
 // publie video.uploaded, Catalog publie video.published (ou video.rejected, et
 // Média supprime le dossier HLS).
@@ -147,32 +150,38 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
                         instances 2
                         gatewayPod = containerInstance gateway
                     }
-                    authDep = deploymentNode "auth" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
-                        instances 2
-                        authPod = containerInstance auth
+                    svcAuth = deploymentNode "Auth" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
+                        authDep = deploymentNode "auth" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
+                            instances 2
+                            authPod = containerInstance auth
+                        }
+                        authDbSts = deploymentNode "auth-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
+                            instances 1
+                            authDbPod = containerInstance authDb
+                        }
                     }
-                    catalogDep = deploymentNode "catalog" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
-                        instances 2
-                        catalogPod = containerInstance catalog
+                    svcCatalog = deploymentNode "Catalog" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
+                        catalogDep = deploymentNode "catalog" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
+                            instances 2
+                            catalogPod = containerInstance catalog
+                        }
+                        catalogDbSts = deploymentNode "catalog-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
+                            instances 1
+                            catalogDbPod = containerInstance catalogDb
+                        }
                     }
-                    mediaDep = deploymentNode "media" "Deux réplicas qui partagent le PVC media-videos, sondes readiness et liveness sur /health." "Deployment" {
-                        instances 2
-                        streamingPod = containerInstance media
-                    }
-                    authDbSts = deploymentNode "auth-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        instances 1
-                        authDbPod = containerInstance authDb
-                    }
-                    catalogDbSts = deploymentNode "catalog-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        instances 1
-                        catalogDbPod = containerInstance catalogDb
+                    svcMedia = deploymentNode "Média" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
+                        mediaDep = deploymentNode "media" "Deux réplicas qui partagent le PVC media-videos, sondes readiness et liveness sur /health." "Deployment" {
+                            instances 2
+                            streamingPod = containerInstance media
+                        }
+                        mediaPvc = deploymentNode "media-videos" "Volume privé du Service Média, monté uniquement par le Deployment media." "PVC ReadWriteMany" {
+                            mediaVol = containerInstance videoStore
+                        }
                     }
                     rabbitSts = deploymentNode "rabbitmq" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
                         instances 1
                         brokerPod = containerInstance broker
-                    }
-                    mediaPvc = deploymentNode "media-videos" "Volume privé du Service Média, monté uniquement par le Deployment media." "PVC ReadWriteMany" {
-                        mediaVol = containerInstance videoStore
                     }
                 }
             }
@@ -233,17 +242,17 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             maxCrossings 0
             labelWidth 20
             at config 100 1920
-            at secret 90 2120
+            at secret 100 2120
             at ingress 1510 1970
             at spaPod 790 1960
-            at gatewayPod 1140 1640
+            at gatewayPod 1200 1640
             at authDbPod 370 950
             at authPod 550 1250
-            at catalogPod 1140 1260
-            at streamingPod 1670 1250
-            at catalogDbPod 960 960
-            at mediaVol 1490 960
-            at brokerPod 1190 600
+            at catalogPod 1200 1260
+            at streamingPod 1830 1250
+            at catalogDbPod 1020 960
+            at mediaVol 1650 960
+            at brokerPod 1250 600
             at redisPod 20 1640
             at logstash 2440 600
             at elastic 2440 950
@@ -252,8 +261,8 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             anchor gatewayPod -> authPod to bottom
             anchor gatewayPod -> catalogPod to bottom
             anchor gatewayPod -> streamingPod to bottom
-            size gatewayPod 1500 160
-            size brokerPod 1400 140
+            size gatewayPod 1600 160
+            size brokerPod 1500 140
             line gatewayPod -> streamingPod position 41
             anchor logstash -> brokerPod from left to right
             anchor logstash -> elastic from bottom 90 to top 90
