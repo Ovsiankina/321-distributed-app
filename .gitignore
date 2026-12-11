@@ -44,3 +44,6 @@ __pycache__/
 test-results/
 playwright-report/
 k8s/observability/secret.yaml
+
+# Analyse du cours pour la vidéo : support de l'enseignant, reste en local
+docs/video/course/
