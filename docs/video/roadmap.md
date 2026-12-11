@@ -15,8 +15,8 @@ Chaque point porte sa source.
 |--------|------|
 | `(01, p.14)` | Vient du cours : support et page. Les supports sont 01 (architecture microservices), 02 (MOM), 06 (DB dans un système distribué), 09 (surveillance), Intro B, Projet 01, exercices 01 à 03. |
 | `(lien 03, sujet)` | Le cours traite ce sujet par un lien externe (03, 04, 05, 07, 08, 10). Le contenu du lien n'a pas été lu : il justifie le sujet, pas le détail. |
-| `[hors cours : Claude]` | Ni demandé ni justifiable par le cours. Ajouté par Claude, d'après [`../ARCHITECTURE.md`](../ARCHITECTURE.md). |
-| `[hors cours : agent Opus A]`, `[hors cours : agent Opus B]` | Ni demandé ni justifiable par le cours. Avis d'un des deux agents qui ont vérifié cette feuille de route contre les supports. |
+| `[hors cours : Claude]` | Ce détail n'est ni demandé ni justifiable par le cours. Ajouté par Claude, d'après [`../ARCHITECTURE.md`](../ARCHITECTURE.md). La page citée sur la même ligne est le point du cours auquel il se rattache : elle ne justifie pas le détail. |
+| `[hors cours : agent Opus A]`, `[hors cours : agent Opus B]` | Même sens, pour un avis d'un des deux sous-agents qui ont vérifié cette feuille de route contre les supports. Les deux tournent sur Opus 5.5 (`claude-opus-5-5`, d'après leur propre réponse). L'agent Opus A a contrôlé les supports 01, 02, Projet 01 et Intro B ; l'agent Opus B, les supports 06 et 09, les exercices et les programmes des semaines. |
 | `[David]` | Décision de David. |
 
 « R » renvoie aux règles de `ARCHITECTURE.md`.
@@ -62,7 +62,8 @@ flowchart LR
 | 7 | La critique | dernière partie de Projet 01, p.7 | 2 min | liste des points | à voir |
 | | **Total** | | **15 min** | | |
 
-- Les durées et le choix du diagramme de chaque arrêt : `[hors cours : Claude]`.
+- Le cours ne fixe que le total de 20 minutes (Projet 01, p.7). La durée et
+  le diagramme de chaque arrêt : `[hors cours : Claude]`.
 - Le JWT est traité à l'arrêt 1, avant l'exercice 02 (semaines 7 et 8), parce
   que le cours range la vérification des permissions parmi les tâches de la
   Gateway (01, p.14) `[hors cours : agent Opus A et agent Opus B]`.
@@ -88,7 +89,8 @@ Les diagrammes sont dans
 - La stack (Projet 01, p.7) : React et TypeScript, Python et FastAPI, MariaDB,
   RabbitMQ, ffmpeg. Seuls RabbitMQ et Docker sont nommés dans le cours
   (exercice 03, p.2) ; le reste : `[hors cours : Claude]`.
-- Quatre services, et la décision de ne pas en créer d'autres :
+- Le cours demande de dresser la liste des microservices (exercice 01, p.2).
+  Le nombre de quatre et la décision de ne pas en créer d'autres :
   `[hors cours : Claude]`.
 
 ### 1. L'API Gateway
@@ -108,8 +110,9 @@ Les diagrammes sont dans
   pendant la migration vers `/api/v2`, sur le principe du strangler pattern
   (01, p.24). Le cours parle d'un monolithe ; ici c'est une v1, l'analogie
   n'est pas littérale `[hors cours : agent Opus A]`.
-- JWT signé en Ed25519, en-têtes `X-User-Id` et `X-Channel-Id` :
-  `[hors cours : Claude]`.
+- Le cours parle de « vérification des permissions » (01, p.14) et
+  d'authentification (Intro B, p.2), sans nommer de technique. JWT signé en
+  Ed25519, en-têtes `X-User-Id` et `X-Channel-Id` : `[hors cours : Claude]`.
 
 ### 2. Le MOM
 
@@ -132,8 +135,10 @@ Les diagrammes sont dans
 - RabbitMQ plutôt que Kafka (02, p.26 cite les deux ; liens 04 et 05, sujet ;
   exercice 03, p.2 demande les alternatives). **La raison du choix n'est
   écrite nulle part dans le dépôt : à donner par David.**
-- Exchange topic, queues durables, livraison au moins une fois, Subscribers
-  idempotents : `[hors cours : Claude]`.
+- Le cours dit que le message est supprimé une fois traité (02, p.9 et p.17)
+  et qu'il attend dans la queue si le Consumer tombe (02, p.31). Ce qui le
+  réalise ici, exchange topic, queues durables, livraison au moins une fois,
+  Subscribers idempotents : `[hors cours : Claude]`.
 
 ### 3. Les données
 
@@ -167,8 +172,10 @@ Les diagrammes sont dans
   fichiers.
 - Média répond sans attendre le Catalog : l'asynchronisme (02, p.31).
 - Le prix de la chorégraphie : difficile à maintenir et à déboguer (06, p.18).
-- Réponse `202`, réencodage HLS en 360p et 720p par ffmpeg, sans file de
-  tâches : `[hors cours : Claude]`.
+- La première transaction locale (06, p.12) est celle de Média, dont le rôle
+  est à présenter (Projet 01, p.7). Son contenu, réponse `202`, réencodage
+  HLS en 360p et 720p par ffmpeg, sans file de tâches :
+  `[hors cours : Claude]`.
 
 ### 5. La surveillance
 
@@ -185,7 +192,8 @@ Les diagrammes sont dans
   (09, p.23 et p.24).
 - Compétence du module : « utiliser des outils de surveillance »
   (Intro B, p.2).
-- Collecte en pull, route `/metrics` non publique, Grafana non exposé :
+- Le cours nomme l'étage « collecte » sans dire comment collecter (09, p.28).
+  Collecte en pull, route `/metrics` non publique, Grafana non exposé :
   `[hors cours : Claude]`.
 
 ### 6. Le déploiement Kubernetes
@@ -205,8 +213,10 @@ Les diagrammes sont dans
   `[hors cours : agent Opus A]`.
 - Découverte des services par le DNS du cluster, à la place d'Eureka ou de
   ZooKeeper (exercice 03, p.2).
-- Deployment et StatefulSet, `ClusterIP` et `LoadBalancer`, PVC, ConfigMap,
-  Secret, deux namespaces : aucune page du cours `[hors cours : Claude]`.
+- Le cours demande de présenter le déploiement (Projet 01, p.7) et traite
+  Kubernetes par un lien (lien 10, sujet). Les objets utilisés, Deployment et
+  StatefulSet, `ClusterIP` et `LoadBalancer`, PVC, ConfigMap, Secret, deux
+  namespaces, n'ont aucune page du cours : `[hors cours : Claude]`.
 
 ### 7. La critique
 
@@ -231,25 +241,29 @@ Les trois parties sont demandées par la consigne (Projet 01, p.7).
     chorégraphie (06, p.18).
   - Le volume partagé de la première cible, corrigé par la fusion en Service
     Média (06, p.3 et p.7).
-  - Cette liste est une proposition `[hors cours : Claude]` : les difficultés
+  - La consigne demande les « difficultés rencontrées » (Projet 01, p.7).
+    Cette liste est une proposition `[hors cours : Claude]` : les difficultés
     réellement vécues sont à donner par David.
 
 ## Code à montrer
 
-Rien dans le cours ne demande de montrer du code : toute cette section est
-`[hors cours : Claude]`. Elle prépare l'idée de David d'un bouton qui ouvre le
-fichier lié à chaque arrêt.
+Le cours évalue la « mise en œuvre des concepts et patterns de systèmes
+distribués » (Intro B, p.5) : montrer le code est une façon de la prouver. La
+consigne de la vidéo ne le demande pas (Projet 01, p.7) : le choix de montrer
+du code et le choix des fichiers sont `[hors cours : Claude]`. La section
+prépare l'idée de David d'un bouton qui ouvre le fichier lié à chaque arrêt.
+La colonne « Concept du cours » dit ce que chaque fichier met en œuvre.
 
-| Arrêt | Fichiers |
-|-------|----------|
-| 0 | `docs/ARCHITECTURE.md`, tableau « Composants » |
-| 1 | `k8s/ingress/ingress.yaml` ; `services/gateway/app/routers/v2.py` ; `services/gateway/app/auth.py` (`require_jwt`) ; `services/gateway/app/proxy.py` (`forward_v2`) |
-| 2 | `services/catalog/app/bus.py` (`handle_uploaded_message`) ; `services/auth/app/events.py` (`apply_event`) |
-| 3 | `k8s/storage/media-videos-pvc.yaml` ; `services/auth/app/models.py` (`VideoRef`) ; `services/catalog/app/models.py` |
-| 4 | `services/upload/app/routers/upload.py` (`process_upload`, `apply_rejection`) ; `services/upload/app/media.py` (`transcode`) ; `services/catalog/app/events.py` (`ingest_uploaded`) |
-| 5 | `k8s/observability/prometheus.yaml` ; `services/catalog/app/metrics.py` ; le tableau de bord Grafana |
-| 6 | `k8s/apps/gateway.yaml` ; `k8s/data/catalog-db.yaml` ; `k8s/config/configmap.yaml` |
-| 7 | `docs/ARCHITECTURE.md`, section « Limites acceptées » ; [`draft.md`](draft.md) |
+| Arrêt | Concept du cours | Fichiers |
+|-------|------------------|----------|
+| 0 | composants, services et rôles (Projet 01, p.7) | `docs/ARCHITECTURE.md`, tableau « Composants » |
+| 1 | API gateway : proxy, vérification des permissions (01, p.14) | `k8s/ingress/ingress.yaml` ; `services/gateway/app/routers/v2.py` ; `services/gateway/app/auth.py` (`require_jwt`) ; `services/gateway/app/proxy.py` (`forward_v2`) |
+| 2 | Subscriber, message supprimé une fois traité (02, p.24, p.9) | `services/catalog/app/bus.py` (`handle_uploaded_message`) ; `services/auth/app/events.py` (`apply_event`) |
+| 3 | une base par service, partage entre instances (06, p.3, p.7) | `k8s/storage/media-videos-pvc.yaml` ; `services/auth/app/models.py` (`VideoRef`) ; `services/catalog/app/models.py` |
+| 4 | transaction locale, événement, action compensatoire (06, p.12, p.15) | `services/upload/app/routers/upload.py` (`process_upload`, `apply_rejection`) ; `services/upload/app/media.py` (`transcode`) ; `services/catalog/app/events.py` (`ingest_uploaded`) |
+| 5 | collecte, stockage, visualisation (09, p.28 à 30) | `k8s/observability/prometheus.yaml` ; `services/catalog/app/metrics.py` ; le tableau de bord Grafana |
+| 6 | déploiement (Projet 01, p.7) ; N instances (06, p.5 à 8) | `k8s/apps/gateway.yaml` ; `k8s/data/catalog-db.yaml` ; `k8s/config/configmap.yaml` |
+| 7 | critique (Projet 01, p.7) | `docs/ARCHITECTURE.md`, section « Limites acceptées » ; [`draft.md`](draft.md) |
 
 ## Ce qui reste à vérifier
 
