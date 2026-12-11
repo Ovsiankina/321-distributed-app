@@ -16,7 +16,7 @@ Chaque point porte sa source.
 | `(01, p.14)` | Vient du cours : support et page. Les supports sont 01 (architecture microservices), 02 (MOM), 06 (DB dans un système distribué), 09 (surveillance), Intro B, Projet 01, exercices 01 à 03. |
 | `(lien 03, sujet)` | Le cours traite ce sujet par un lien externe (03, 04, 05, 07, 08, 10). Le contenu du lien n'a pas été lu : il justifie le sujet, pas le détail. |
 | `[hors cours : Claude]` | Ce détail n'est ni demandé ni justifiable par le cours. Ajouté par Claude, d'après [`../ARCHITECTURE.md`](../ARCHITECTURE.md). La page citée sur la même ligne est le point du cours auquel il se rattache : elle ne justifie pas le détail. |
-| `[hors cours : agent Opus A]`, `[hors cours : agent Opus B]` | Même sens, pour un avis d'un des deux sous-agents qui ont vérifié cette feuille de route contre les supports. Les deux tournent sur Opus 5.5 (`claude-opus-5-5`, d'après leur propre réponse). L'agent Opus A a contrôlé les supports 01, 02, Projet 01 et Intro B ; l'agent Opus B, les supports 06 et 09, les exercices et les programmes des semaines. |
+| `[hors cours : agent Opus A]`, `[hors cours : agent Opus B]` | Même sens, pour un avis d'un des deux sous-agents qui ont vérifié cette feuille de route contre les supports. Les deux ont tourné sur Opus 5.5 : le modèle `claude-opus-5-5` est inscrit dans le journal d'exécution de chacun. L'agent Opus A a contrôlé les supports 01, 02, Projet 01 et Intro B ; l'agent Opus B, les supports 06 et 09, les exercices et les programmes des semaines. |
 | `[David]` | Décision de David. |
 
 « R » renvoie aux règles de `ARCHITECTURE.md`.
@@ -100,12 +100,16 @@ Les diagrammes sont dans
 - La Gateway est un proxy entre le client et les services (01, p.14) : le
   client n'appelle qu'elle (R1).
 - Tâche commune : la vérification des permissions (01, p.14). La Gateway
-  vérifie le JWT et transmet l'identité aux services (R7). Qui émet le jeton,
-  qui le vérifie, et ce que ce choix coûte (exercice 02, p.2).
+  vérifie le JWT et transmet l'identité aux services (R7). Le cours demande
+  de montrer les responsabilités et les relations entre les services dans
+  l'authentification, avec avantages et inconvénients (exercice 02, p.2).
+  Sa traduction ici, qui émet le jeton et qui le vérifie :
+  `[hors cours : Claude]`.
 - **Écart au cours** : la Gateway n'agrège pas les réponses (01, p.14).
 - Un seul client, donc pas de Backends for frontends (01, p.17).
-- Proxy ou API gateway : Traefik devant la Gateway (lien 03, sujet ;
-  exercice 03, p.2). Ce que fait chacun : `[hors cours : Claude]`.
+- Proxy ou API gateway : Traefik devant la Gateway (lien 03, sujet).
+  L'exercice 03 (p.2) nomme Traefik et demande son utilité, sans la donner.
+  Ce que fait chacun : `[hors cours : Claude]`.
 - Processus de création (Intro B, p.5) : la Gateway a gardé l'ancienne API
   pendant la migration vers `/api/v2`, sur le principe du strangler pattern
   (01, p.24). Le cours parle d'un monolithe ; ici c'est une v1, l'analogie
@@ -147,9 +151,10 @@ Les diagrammes sont dans
 - Une base de nature adaptée au besoin (06, p.4) : MariaDB pour les données
   structurées, un volume de fichiers pour la vidéo. Parallèle partiel : Auth
   et Catalog utilisent tous deux MariaDB `[hors cours : agent Opus B]`.
-- Les données se partagent entre les instances d'un même service, et elles
-  seules (06, p.7) : le volume vidéo est monté par les réplicas de Média, par
-  aucun autre service.
+- Les données peuvent se partager entre les instances d'un même service
+  (06, p.7) : le volume vidéo est monté par les réplicas de Média. Qu'aucun
+  autre service ne le monte découle de « chaque microservice a sa propre DB »
+  (06, p.3).
 - Conséquence : Upload et Streaming forment un seul Service Média. La
   déduction s'appuie sur 06, p.3 et p.7 ; le cours ne le dit pas tel quel
   `[hors cours : Claude]`.
@@ -187,9 +192,11 @@ Les diagrammes sont dans
   couvre les metrics (09, p.12 à 16). Les logs (09, p.8 à 10) restent sur la
   sortie de chaque pod ; pas de traces (09, p.18 à 20).
 - La chaîne d'outils : services, collecte, stockage, visualisation, alertes
-  (09, p.27 à 31). Prometheus collecte et stocke, Grafana affiche (exercice 03,
-  p.2). **Écart** : pas d'alertes (09, p.22 et p.31), pas de SLA défini
-  (09, p.23 et p.24).
+  (09, p.27 à 31). **Écart** : pas d'alertes (09, p.22 et p.31), pas de SLA
+  défini (09, p.23 et p.24).
+- L'exercice 03 (p.2) nomme Prometheus et Grafana et demande leur utilité,
+  sans la donner. Leur place sur la chaîne, Prometheus collecte et stocke,
+  Grafana affiche : `[hors cours : Claude]`.
 - Compétence du module : « utiliser des outils de surveillance »
   (Intro B, p.2).
 - Le cours nomme l'étage « collecte » sans dire comment collecter (09, p.28).
@@ -199,8 +206,10 @@ Les diagrammes sont dans
 ### 6. Le déploiement Kubernetes
 
 - Le déploiement est demandé par la consigne (Projet 01, p.7).
-- Kubernetes comme orchestrateur, Traefik comme proxy inverse et répartiteur
-  de charge (lien 10, sujet ; exercice 03, p.2).
+- Kubernetes et Traefik (lien 10, sujet). L'exercice 03 (p.2) nomme les deux
+  et demande leur utilité et leurs alternatives, sans les donner. Leur rôle,
+  orchestrateur pour l'un, proxy inverse et répartiteur de charge pour
+  l'autre : `[hors cours : Claude]`.
 - Plusieurs instances d'un service (06, p.5 et p.6) : deux réplicas par
   service. Le scaling est l'avantage attendu des microservices (01, p.20) et
   la raison du contexte du projet (Projet 01, p.2).
@@ -211,8 +220,9 @@ Les diagrammes sont dans
   a des réplicas fixes. Tous les services en ont deux, alors que le cours
   parle de déployer « uniquement » les plus sollicités (01, p.20)
   `[hors cours : agent Opus A]`.
-- Découverte des services par le DNS du cluster, à la place d'Eureka ou de
-  ZooKeeper (exercice 03, p.2).
+- L'exercice 03 (p.2) nomme Eureka et ZooKeeper, sans dire leur rôle. Que le
+  projet les remplace par le DNS du cluster pour la découverte des services :
+  `[hors cours : Claude]`.
 - Le cours demande de présenter le déploiement (Projet 01, p.7) et traite
   Kubernetes par un lien (lien 10, sujet). Les objets utilisés, Deployment et
   StatefulSet, `ClusterIP` et `LoadBalancer`, PVC, ConfigMap, Secret, deux
@@ -264,6 +274,15 @@ La colonne « Concept du cours » dit ce que chaque fichier met en œuvre.
 | 5 | collecte, stockage, visualisation (09, p.28 à 30) | `k8s/observability/prometheus.yaml` ; `services/catalog/app/metrics.py` ; le tableau de bord Grafana |
 | 6 | déploiement (Projet 01, p.7) ; N instances (06, p.5 à 8) | `k8s/apps/gateway.yaml` ; `k8s/data/catalog-db.yaml` ; `k8s/config/configmap.yaml` |
 | 7 | critique (Projet 01, p.7) | `docs/ARCHITECTURE.md`, section « Limites acceptées » ; [`draft.md`](draft.md) |
+
+## Ce qui a été vérifié
+
+- Chaque page citée a été relue par Claude dans le texte extrait des
+  supports, après la dernière modification de ce fichier. Quatre points
+  prêtaient au cours plus qu'il ne dit (rôles de Traefik, Kubernetes,
+  Prometheus, Grafana, Eureka et ZooKeeper ; jeton d'authentification ;
+  partage du volume) : ils sont reformulés et signés.
+- Les chemins de la section « Code à montrer » existent tous dans le dépôt.
 
 ## Ce qui reste à vérifier
 
