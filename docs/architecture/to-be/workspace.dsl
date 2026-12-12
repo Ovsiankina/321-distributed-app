@@ -1,4 +1,4 @@
-// Stream321 - architecture CIBLE (to-be), modèle C4 au format c4rizer.
+// Stream321 - architecture CIBLE (to-be), modèle C4 au format c4izer.
 //
 // Légende des tags :
 //   Nouveau  : conteneur qui n'existe pas encore dans le code (Bus de messages) ;
@@ -11,14 +11,15 @@
 //   Evenements : conteneurs reliés au bus ; la vue filtrée tobe-c2-mom garde
 //              ces conteneurs et les relations Async (flux MOM seul).
 //   Cache    : le cache Redis de la passerelle, forme Cylinder, fond rouge.
-//   Observability : nœuds du namespace observability (métriques et journaux) ;
-//              fond gris ardoise. Index : index de recherche (Elasticsearch),
-//              forme Cylinder.
+//   Observability : nœuds du namespace observability (métriques, journaux et
+//              traces) ; fond gris ardoise. Index : index de recherche
+//              (Elasticsearch), forme Cylinder.
 //   NonImplemente : élément de la cible que le projet ne réalise pas (décision
-//              du PO, 8 décembre 2026) : Redis, Logstash, Elasticsearch et les
-//              flux qui les touchent. Fond gris clair, bordure grise ; le mot
-//              « Non implémenté » ouvre aussi leur description. Grafana, lui,
-//              est réalisé : il n'a pas ce tag.
+//              du PO, 8 décembre 2026) : Redis, Logstash, Elasticsearch, Tempo
+//              et les flux qui les touchent. Fond gris clair, bordure grise ;
+//              le mot « Non implémenté » ouvre aussi leur description. Grafana,
+//              lui, est réalisé : il n'a pas ce tag ; ses alertes, sans nœud
+//              propre, sont marquées non implémentées dans sa description.
 // Aucune relation ne va d'un microservice à un autre : les services ne parlent
 // qu'à la passerelle (qui les appelle), à leur propre stockage et au bus.
 // Chaque stockage a un seul service propriétaire (une base par microservice) :
@@ -57,14 +58,20 @@
 //              Traefik, de la passerelle et de RabbitMQ sont tracées : celles
 //              des services croiseraient les autres lignes (comme ConfigMap et
 //              Secret, utilisés par tous les pods sans flèche).
-//   Grafana  : lit Prometheus (réalisé) et Elasticsearch (non implémenté) ;
-//              pas de Kibana. Accès interne (port-forward), non exposé par
-//              Traefik.
+//   Traces   : la passerelle et les services envoient leurs traces distribuées
+//              à Tempo avec OpenTelemetry (OTLP), sans Collector (cours 09,
+//              p.31). NON IMPLÉMENTÉ. Seul l'envoi de la passerelle est tracé :
+//              ceux des services croiseraient les autres lignes, comme pour
+//              les métriques.
+//   Grafana  : lit Prometheus (réalisé), Elasticsearch et Tempo (non
+//              implémentés) ; pas de Kibana. Alertes sur seuils des métriques
+//              Prometheus, avec notification : NON IMPLÉMENTÉ, sans nœud
+//              propre. Accès interne (port-forward), non exposé par Traefik.
 //
 // Vérifier et générer les diagrammes (depuis la racine du dépôt) :
-//   c4rizer validate docs/architecture/to-be/workspace.dsl
-//   c4rizer lint docs/architecture/to-be/workspace.dsl
-//   c4rizer render docs/architecture/to-be/workspace.dsl -o docs/architecture/to-be/diagrams
+//   c4izer-cli validate docs/architecture/to-be/workspace.dsl
+//   c4izer-cli lint docs/architecture/to-be/workspace.dsl
+//   c4izer-cli render docs/architecture/to-be/workspace.dsl -o docs/architecture/to-be/diagrams
 
 workspace "Stream321 - architecture cible" "Cible : microservices derrière une passerelle /api/v2, un stockage privé par service, échanges asynchrones par RabbitMQ, déploiement Kubernetes." {
 
@@ -121,7 +128,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
 
         prod = deploymentEnvironment "Production" {
             cluster = deploymentNode "Cluster Kubernetes" "Cluster de production. Les Services Kubernetes sont de type ClusterIP, sauf celui de Traefik (LoadBalancer), seule entrée externe." "Kubernetes" {
-                obs = deploymentNode "observability" "Namespace d'observabilité : métriques et journaux, séparé de l'application, avec ses propres Secrets." "Namespace" {
+                obs = deploymentNode "observability" "Namespace d'observabilité : métriques, journaux et traces, séparé de l'application, avec ses propres Secrets." "Namespace" {
                     logstashDep = deploymentNode "logstash" "Pod sans état." "Deployment" {
                         logstash = infrastructureNode "Logstash" "Non implémenté. Consomme les journaux de la passerelle et des services, les met en forme et les envoie à Elasticsearch." "Logstash 8" "Observability,NonImplemente"
                     }
@@ -129,10 +136,13 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
                         elastic = infrastructureNode "Elasticsearch" "Non implémenté. Index des journaux : recherche par service, niveau et date." "Elasticsearch 8" "Observability,Index,NonImplemente"
                     }
                     grafanaDep = deploymentNode "grafana" "Pod sans état : sources et tableaux de bord fournis par fichiers de configuration." "Deployment" {
-                        grafana = infrastructureNode "Grafana" "Tableaux de bord des métriques Prometheus (journaux Elasticsearch : non implémenté). Accès interne (port-forward), non exposé par Traefik." "Grafana" "Observability"
+                        grafana = infrastructureNode "Grafana" "Tableaux de bord des métriques Prometheus. Non implémentés : journaux Elasticsearch, traces Tempo, alertes sur seuils des métriques. Accès interne (port-forward), non exposé par Traefik." "Grafana" "Observability"
                     }
                     prometheusSts = deploymentNode "prometheus" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
                         prometheus = infrastructureNode "Prometheus" "Interroge /metrics des pods, de Traefik et de RabbitMQ (pull). Seules trois collectes sont tracées." "Prometheus" "Observability"
+                    }
+                    tempoSts = deploymentNode "tempo" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
+                        tempo = infrastructureNode "Tempo" "Non implémenté. Garde les traces distribuées envoyées avec OpenTelemetry par la passerelle et les services." "Tempo" "Observability,NonImplemente"
                     }
                 }
                 ns = deploymentNode "stream321" "Namespace de l'application. Chaque Deployment et StatefulSet est exposé par un Service ClusterIP." "Namespace" {
@@ -191,6 +201,8 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             logstash -> elastic "Indexe les journaux" "HTTPS" "NonImplemente"
             grafana -> elastic "Recherche les journaux" "HTTPS" "NonImplemente"
             grafana -> prometheus "Interroge les métriques" "HTTP (PromQL)"
+            grafana -> tempo "Recherche les traces" "HTTP (TraceQL)" "NonImplemente"
+            gatewayPod -> tempo "Envoie les traces" "OTLP" "NonImplemente"
             prometheus -> gatewayPod "Collecte /metrics" "HTTP (pull)"
             prometheus -> ingress "Collecte /metrics" "HTTP (pull)"
             prometheus -> brokerPod "Collecte /metrics (files, messages en attente)" "HTTP (pull)"
@@ -237,7 +249,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
 
         deployment stream321 "Production" "tobe-k8s" "Déploiement Kubernetes de Stream321 (cible)" {
             title "Stream321 - déploiement Kubernetes (Production)"
-            subtitle "Namespace stream321 : Deployments sans état (sondes /health), StatefulSets avec PVC, Services ClusterIP ; Traefik est la seule entrée. Namespace observability : Prometheus et Grafana pour les métriques ; Logstash et Elasticsearch (non implémentés) pour les journaux du bus."
+            subtitle "Namespace stream321 : Deployments sans état (sondes /health), StatefulSets avec PVC, Services ClusterIP ; Traefik est la seule entrée. Namespace observability : Prometheus et Grafana pour les métriques ; non implémentés : Logstash et Elasticsearch (journaux du bus), Tempo (traces OpenTelemetry), alertes Grafana sur seuils."
             include *
             maxCrossings 0
             labelWidth 20
@@ -273,6 +285,11 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             via prometheus -> brokerPod 2160 1600 2160 650
             anchor prometheus -> ingress from bottom to right
             via prometheus -> ingress 2440 1970
+            at tempo 2800 1640
+            anchor grafana -> tempo from right to top 90
+            via grafana -> tempo 2900 1300
+            anchor gatewayPod -> tempo from bottom 5 to bottom
+            via gatewayPod -> tempo 480 2160 2800 2160
         }
 
         styles {
