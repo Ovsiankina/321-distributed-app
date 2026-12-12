@@ -280,9 +280,9 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             via prometheus -> brokerPod 2160 1600 2160 650
             anchor prometheus -> ingress from bottom to right
             via prometheus -> ingress 2440 1970
-            at tempo 2800 1640
-            anchor grafana -> tempo from right to top 90
-            via grafana -> tempo 2900 1300
+            at tempo 2840 1470
+            anchor grafana -> tempo from right to top
+            via grafana -> tempo 2800 1300
             anchor gatewayPod -> tempo from bottom 5 to bottom
             via gatewayPod -> tempo 480 2160 2800 2160
         }
