@@ -3,7 +3,7 @@
 // Légende des tags :
 //   Nouveau  : conteneur qui n'existe pas encore dans le code (Bus de messages) ;
 //              bordure orange épaisse, pour voir l'écart avec l'as-is.
-//   Async    : relation asynchrone via le bus (AMQP) ; trait pointillé orange.
+//   Async    : relation asynchrone via le bus (AMQP) ; trait pointillé violet, la couleur du MOM.
 //   Broker   : le MOM (RabbitMQ), forme Pipe (file de messages).
 //   Database : base de données, forme Cylinder. Storage : stockage de fichiers, forme Folder.
 //   WebApp   : application exécutée dans le navigateur, forme WebBrowser.
@@ -56,8 +56,7 @@
 //              /health, c'est un appel de l'infrastructure, pas d'un
 //              microservice vers un autre (R2). Seules les collectes de
 //              Traefik, de la passerelle et de RabbitMQ sont tracées : celles
-//              des services croiseraient les autres lignes (comme ConfigMap et
-//              Secret, utilisés par tous les pods sans flèche).
+//              des services croiseraient les autres lignes.
 //   Traces   : la passerelle et les services envoient leurs traces distribuées
 //              à Tempo avec OpenTelemetry (OTLP), sans Collector (cours 09,
 //              p.31). NON IMPLÉMENTÉ. Seul l'envoi de la passerelle est tracé :
@@ -81,22 +80,22 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
         creator = person "Créateur" "Compte lié à une chaîne (channel_id) ; téléverse des vidéos."
 
         stream321 = softwareSystem "Stream321" "Plateforme de streaming vidéo : catalogue, lecture, favoris et mise en ligne de vidéos." {
-            spa = container "Application web" "SPA : accueil, recherche, lecteur, connexion, favoris, upload. N'appelle que /api/v2." "React, TypeScript, servie par nginx" "WebApp"
+            spa = container "Application web" "Accueil, recherche, lecteur, connexion, favoris, upload." "React, TypeScript, servie par nginx" "WebApp"
             gateway = container "API Gateway" "Point d'entrée unique : route /api/v2 vers Auth, Catalog et Média (JWT validé, corps relayés en flux)." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway"
             group "Auth" {
-                auth = container "Service Auth" "Comptes, émission des JWT (Ed25519), favoris ; garde une copie locale des vidéos connues." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Service,Evenements"
+                auth = container "Service Auth" "Compte, JWT et autres sécurité, favoris, etc." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Service,Evenements"
                 authDb = container "Base Auth" "Tables users, favorites et video_refs (copie alimentée par les événements)." "MariaDB 11" "Database"
             }
             group "Catalog" {
-                catalog = container "Service Catalog" "Métadonnées, recherche et miniatures (stockées en base) ; valide les vidéos annoncées par le bus." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Service,Evenements"
-                catalogDb = container "Base Catalog" "Tables videos (dont miniatures) et tags." "MariaDB 11" "Database"
+                catalog = container "Service Catalog" "Métadonnées, recherche et miniatures ; valide les vidéos." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Service,Evenements"
+                catalogDb = container "Base Catalog" "Stockages des vidéos, minatures et tags." "MariaDB 11" "Database"
             }
             group "Média" {
-                media = container "Service Média" "Reçoit les vidéos (202), les réencode en HLS 360p et 720p, publie video.uploaded ; sert le flux HLS." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Service,Evenements"
+                media = container "Service Média" "Gère l'upload, le réencodag en HLS 360p et 720p, publie et gère le flux HLS." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Service,Evenements"
                 videoStore = container "Stockage vidéo" "Dossiers HLS (playlists et segments), privés au Service Média (partagés seulement entre ses réplicas)." "Volume privé (PVC)" "Storage"
             }
-            broker = container "Bus de messages" "MOM : exchange stream321.events (une file durable par abonné) ; stream321.logs (journaux, non implémenté)." "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Nouveau,Evenements"
-            cache = container "Cache de la passerelle" "Non implémenté. Copies à durée courte (TTL) des lectures publiques du catalogue." "Redis 7" "Nouveau,Cache,NonImplemente"
+            broker = container "MOM" "Le bus de messages" "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Nouveau,Evenements"
+            cache = container "Cache de la passerelle" "Copies à durée courte (TTL) des lectures publiques du catalogue." "Redis 7" "Nouveau,Cache,NonImplemente"
         }
 
         // Personnes -> SPA
@@ -116,7 +115,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
         gateway -> cache "Lit et écrit les réponses en cache" "RESP" "NonImplemente"
 
         // Services -> leur propre stockage (un seul service propriétaire par stockage)
-        auth -> authDb "Lit et écrit comptes, favoris et video_refs" "SQL (PyMySQL)"
+        auth -> authDb "Lit et écrit comptes et favoris" "SQL (PyMySQL)"
         catalog -> catalogDb "Lit et écrit vidéos, miniatures et tags" "SQL (PyMySQL)"
         media -> videoStore "Écrit et lit les fichiers HLS" "Système de fichiers"
 
@@ -124,31 +123,28 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
         media -> broker "Publie video.uploaded (et ses journaux, non implémenté) ; consomme video.rejected" "AMQP" "Async"
         catalog -> broker "Consomme video.uploaded ; publie video.published, video.removed, video.rejected (et ses journaux, non implémenté)" "AMQP" "Async"
         auth -> broker "Consomme video.published et video.removed (publie ses journaux, non implémenté)" "AMQP" "Async"
-        gateway -> broker "Publie ses journaux d'accès (non implémenté)" "AMQP" "Async,NonImplemente"
 
         prod = deploymentEnvironment "Production" {
             cluster = deploymentNode "Cluster Kubernetes" "Cluster de production. Les Services Kubernetes sont de type ClusterIP, sauf celui de Traefik (LoadBalancer), seule entrée externe." "Kubernetes" {
-                obs = deploymentNode "observability" "Namespace d'observabilité : métriques, journaux et traces, séparé de l'application, avec ses propres Secrets." "Namespace" {
+                obs = deploymentNode "observability" "Namespace d'observabilité : métriques, journaux et traces, séparé de l'application." "Namespace" {
                     logstashDep = deploymentNode "logstash" "Pod sans état." "Deployment" {
-                        logstash = infrastructureNode "Logstash" "Non implémenté. Consomme les journaux de la passerelle et des services, les met en forme et les envoie à Elasticsearch." "Logstash 8" "Observability,NonImplemente"
+                        logstash = infrastructureNode "Logstash" "Consomme les logs des services, les formatte et les envoie à Elasticsearch." "Logstash 8" "Observability,NonImplemente"
                     }
                     elasticSts = deploymentNode "elasticsearch" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        elastic = infrastructureNode "Elasticsearch" "Non implémenté. Index des journaux : recherche par service, niveau et date." "Elasticsearch 8" "Observability,Index,NonImplemente"
+                        elastic = infrastructureNode "Elasticsearch" "Index des logs : permet la recherche par service, niveau et date." "Elasticsearch 8" "Observability,Index,NonImplemente"
                     }
                     grafanaDep = deploymentNode "grafana" "Pod sans état : sources et tableaux de bord fournis par fichiers de configuration." "Deployment" {
-                        grafana = infrastructureNode "Grafana" "Tableaux de bord des métriques Prometheus. Non implémentés : journaux Elasticsearch, traces Tempo, alertes sur seuils des métriques. Accès interne (port-forward), non exposé par Traefik." "Grafana" "Observability"
+                        grafana = infrastructureNode "Grafana" "Tableaux de bord des métriques Prometheus. Non implémentés : journaux Elasticsearch, traces Tempo, alertes sur basé sur les métriques." "Grafana" "Observability"
                     }
                     prometheusSts = deploymentNode "prometheus" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        prometheus = infrastructureNode "Prometheus" "Interroge /metrics des pods, de Traefik et de RabbitMQ (pull). Seules trois collectes sont tracées." "Prometheus" "Observability"
+                        prometheus = infrastructureNode "Prometheus" "Collecte les métriques des pods, de Traefik et de RabbitMQ (pull)." "Prometheus" "Observability"
                     }
                     tempoSts = deploymentNode "tempo" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        tempo = infrastructureNode "Tempo" "Non implémenté. Garde les traces distribuées envoyées avec OpenTelemetry par la passerelle et les services." "Tempo" "Observability,NonImplemente"
+                        tempo = infrastructureNode "Tempo" "Garde les traces distribuées envoyées avec OpenTelemetry par l'API gateway." "Tempo" "Observability,NonImplemente"
                     }
                 }
                 ns = deploymentNode "stream321" "Namespace de l'application. Chaque Deployment et StatefulSet est exposé par un Service ClusterIP." "Namespace" {
-                    config = infrastructureNode "ConfigMap stream321-config" "URL des services par le DNS du cluster (ex. http://catalog:8002) et réglages JWT de la passerelle." "ConfigMap"
-                    secret = infrastructureNode "Secret stream321-secrets" "Clés JWT Ed25519, identifiants des bases MariaDB et de RabbitMQ." "Secret"
-                    ingress = infrastructureNode "Traefik" "Proxy inverse et répartiteur de charge : seule entrée externe (Service LoadBalancer), termine TLS." "Traefik 3, Ingress Controller"
+                    ingress = infrastructureNode "Traefik" "Proxy inverse et répartiteur de charge." "Traefik 3, Ingress Controller"
                     redisDep = deploymentNode "redis" "Non implémenté. Cache jetable : aucun PVC." "Deployment" {
                         redisPod = containerInstance cache
                     }
@@ -191,10 +187,10 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
                 }
             }
             ingress -> spaPod "Route / vers la SPA" "HTTP"
-            ingress -> gatewayPod "Route /api vers la passerelle" "HTTP"
-            logstash -> brokerPod "Consomme la file de journaux, bornée (exchange stream321.logs)" "AMQP" "Async,NonImplemente"
-            logstash -> elastic "Indexe les journaux" "HTTPS" "NonImplemente"
-            grafana -> elastic "Recherche les journaux" "HTTPS" "NonImplemente"
+            ingress -> gatewayPod "Route /api vers l'API gateway" "HTTP"
+            logstash -> brokerPod "Lit les logs" "AMQP" "Async,NonImplemente"
+            logstash -> elastic "Indexe les logs" "HTTPS" "NonImplemente"
+            grafana -> elastic "Recherche les logs" "HTTPS" "NonImplemente"
             grafana -> prometheus "Interroge les métriques" "HTTP (PromQL)"
             grafana -> tempo "Recherche les traces" "HTTP (TraceQL)" "NonImplemente"
             gatewayPod -> tempo "Envoie les traces" "OTLP" "NonImplemente"
@@ -237,7 +233,6 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             size gateway 1500 160
             size broker 1400 140
             line gateway -> media position 41
-            anchor gateway -> broker from top 27
         }
 
         filtered "tobe-c2" include "Evenements,Async" "tobe-c2-mom" "Stream321 - flux d'événements par le bus de messages (cible)"
@@ -248,17 +243,15 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             include *
             maxCrossings 0
             labelWidth 20
-            at config 100 1920
-            at secret 100 2120
             at ingress 1510 1970
             at spaPod 790 1960
             at gatewayPod 1200 1640
-            at authDbPod 370 950
-            at authPod 550 1250
+            at authDbPod 370 960
+            at authPod 570 1260
             at catalogPod 1200 1260
-            at streamingPod 1830 1250
+            at streamingPod 1830 1260
             at catalogDbPod 1020 960
-            at mediaVol 1650 960
+            at mediaVol 1650 970
             at brokerPod 1250 600
             at redisPod 20 1640
             at logstash 2440 600
@@ -351,7 +344,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             }
             relationship "Async" {
                 style dashed
-                color #e65100
+                color #6a1b9a
                 thickness 2
             }
             relationship "NonImplemente" {
