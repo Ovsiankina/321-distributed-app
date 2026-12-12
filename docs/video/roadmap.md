@@ -227,7 +227,7 @@ Les diagrammes sont dans
   `[hors cours : Claude]`.
 - Le cours demande de présenter le déploiement (Projet 01, p.7) et traite
   Kubernetes par un lien (lien 10, sujet). Les objets utilisés, Deployment et
-  StatefulSet, `ClusterIP` et `LoadBalancer`, PVC, ConfigMap, Secret, deux
+  StatefulSet, `ClusterIP` et `LoadBalancer`, PVC, deux
   namespaces, n'ont aucune page du cours : `[hors cours : Claude]`.
 
 ### 7. La critique
@@ -274,7 +274,7 @@ La colonne « Concept du cours » dit ce que chaque fichier met en œuvre.
 | 3 | une base par service, partage entre instances (06, p.3, p.7) | `k8s/storage/media-videos-pvc.yaml` ; `services/auth/app/models.py` (`VideoRef`) ; `services/catalog/app/models.py` |
 | 4 | transaction locale, événement, action compensatoire (06, p.12, p.15) | `services/upload/app/routers/upload.py` (`process_upload`, `apply_rejection`) ; `services/upload/app/media.py` (`transcode`) ; `services/catalog/app/events.py` (`ingest_uploaded`) |
 | 5 | collecte, stockage, visualisation (09, p.28 à 30) | `k8s/observability/prometheus.yaml` ; `services/catalog/app/metrics.py` ; le tableau de bord Grafana |
-| 6 | déploiement (Projet 01, p.7) ; N instances (06, p.5 à 8) | `k8s/apps/gateway.yaml` ; `k8s/data/catalog-db.yaml` ; `k8s/config/configmap.yaml` |
+| 6 | déploiement (Projet 01, p.7) ; N instances (06, p.5 à 8) | `k8s/apps/gateway.yaml` ; `k8s/data/catalog-db.yaml` |
 | 7 | critique (Projet 01, p.7) | `docs/ARCHITECTURE.md`, section « Limites acceptées » ; `course/draft.md` (local, hors du dépôt) |
 
 ## Ce qui a été vérifié
