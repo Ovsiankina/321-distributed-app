@@ -41,29 +41,31 @@ puis la critique, dernière partie de la consigne (Projet 01, p.7).
 
 ```mermaid
 flowchart LR
-    A0["0. Consignes, stack,<br/>services indépendants<br/>2 min"] --> A1["1. API Gateway<br/>2 min"]
-    A1 --> A2["2. MOM<br/>2 min"]
-    A2 --> A3["3. Données<br/>1 min 30"]
-    A3 --> A4["4. Saga<br/>2 min 30"]
-    A4 --> A5["5. Surveillance<br/>1 min"]
+    A0["0. Consignes, stack,<br/>services indépendants<br/>2 min 30"] --> A1["1. API Gateway<br/>2 min"]
+    A1 --> A2["2. MOM<br/>1 min 45"]
+    A2 --> A3["3. Données<br/>1 min"]
+    A3 --> A4["4. Saga<br/>1 min 45"]
+    A4 --> A5["5. Surveillance<br/>1 min 30"]
     A5 --> A6["6. Kubernetes<br/>2 min"]
     A6 --> A7["7. Critique<br/>2 min"]
 ```
 
 | # | Arrêt | Pourquoi à cette place | Durée | À l'écran | Statut |
 |---|-------|------------------------|-------|-----------|--------|
-| 0 | Consignes, stack, services indépendants | Projet 01, p.4 et p.7 ; 01, p.7 et p.10 ; exercice 01 (semaine 1) | 2 min | `tobe-c2` | à voir |
+| 0 | Consignes, stack, services indépendants | Projet 01, p.4 et p.7 ; 01, p.7 et p.10 ; exercice 01 (semaine 1) | 2 min 30 | `tobe-k8s` | à voir |
 | 1 | L'API Gateway | 01, p.12 à 14 : vient après les services dans le support ; lien 03 (semaine 4) | 2 min | `tobe-k8s` | à voir |
-| 2 | Le MOM | 02 (semaine 3) ; liens 04 et 05 (semaine 4) | 2 min | `tobe-c2-mom` | à voir |
-| 3 | Les données | 06, p.3 à 9 (semaine 5) | 1 min 30 | `tobe-c2` | à voir |
-| 4 | La saga : l'envoi d'une vidéo | 06, p.10 à 18 (semaine 5) ; après le MOM, car la chorégraphie repose sur la publication/abonnement (06, p.16) | 2 min 30 | `tobe-c2-mom` | à voir |
-| 5 | La surveillance | 09 (semaine 13) | 1 min | `tobe-k8s` | à voir |
+| 2 | Le MOM | 02 (semaine 3) ; liens 04 et 05 (semaine 4) | 1 min 45 | `tobe-k8s` | à voir |
+| 3 | Les données | 06, p.3 à 9 (semaine 5) | 1 min | `tobe-k8s` | à voir |
+| 4 | La saga : l'envoi d'une vidéo | 06, p.10 à 18 (semaine 5) ; après le MOM, car la chorégraphie repose sur la publication/abonnement (06, p.16) | 1 min 45 | `tobe-k8s` | à voir |
+| 5 | La surveillance | 09 (semaine 13) | 1 min 30 | `tobe-k8s` | à voir |
 | 6 | Le déploiement Kubernetes | lien 10 (semaine 15), dernier élément du cours ; « déploiement », dernier point d'architecture de Projet 01, p.7 | 2 min | `tobe-k8s` | à voir |
 | 7 | La critique | dernière partie de Projet 01, p.7 | 2 min | liste des points | à voir |
-| | **Total** | | **15 min** | | |
+| | **Total** | | **14 min 30, plus 30 s de marge** | | |
 
-- Le cours ne fixe que le total de 20 minutes (Projet 01, p.7). La durée et
-  le diagramme de chaque arrêt : `[hors cours : Claude]`.
+- Le cours ne fixe que le total de 20 minutes (Projet 01, p.7). La durée de
+  chaque arrêt : `[hors cours : Claude]`.
+- Le diagramme à l'écran est `tobe-k8s` pour tous les arrêts d'architecture :
+  la vidéo doit montrer les composants externes `[David]`.
 - Le JWT est traité à l'arrêt 1, avant l'exercice 02 (semaines 7 et 8), parce
   que le cours range la vérification des permissions parmi les tâches de la
   Gateway (01, p.14) `[hors cours : agent Opus A et agent Opus B]`.
@@ -273,7 +275,7 @@ La colonne « Concept du cours » dit ce que chaque fichier met en œuvre.
 | 4 | transaction locale, événement, action compensatoire (06, p.12, p.15) | `services/upload/app/routers/upload.py` (`process_upload`, `apply_rejection`) ; `services/upload/app/media.py` (`transcode`) ; `services/catalog/app/events.py` (`ingest_uploaded`) |
 | 5 | collecte, stockage, visualisation (09, p.28 à 30) | `k8s/observability/prometheus.yaml` ; `services/catalog/app/metrics.py` ; le tableau de bord Grafana |
 | 6 | déploiement (Projet 01, p.7) ; N instances (06, p.5 à 8) | `k8s/apps/gateway.yaml` ; `k8s/data/catalog-db.yaml` ; `k8s/config/configmap.yaml` |
-| 7 | critique (Projet 01, p.7) | `docs/ARCHITECTURE.md`, section « Limites acceptées » ; [`draft.md`](draft.md) |
+| 7 | critique (Projet 01, p.7) | `docs/ARCHITECTURE.md`, section « Limites acceptées » ; `course/draft.md` (local, hors du dépôt) |
 
 ## Ce qui a été vérifié
 
