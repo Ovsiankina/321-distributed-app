@@ -81,21 +81,21 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
 
         stream321 = softwareSystem "Stream321" "Plateforme de streaming vidéo : catalogue, lecture, favoris et mise en ligne de vidéos." {
             spa = container "Application web" "Accueil, recherche, lecteur, connexion, favoris, upload." "React, TypeScript, servie par nginx" "WebApp"
-            gateway = container "API Gateway" "Point d'entrée unique : route /api/v2 vers Auth, Catalog et Média (JWT validé, corps relayés en flux)." "Python 3.12, FastAPI, httpx, PyJWT" "Gateway"
+            gateway = container "API Gateway" "Point d'entrée unique : route /api/v2 vers Auth, Catalog et Média (JWT validé, corps relayés en flux)." "Python, FastAPI, httpx, PyJWT" "Gateway"
             group "Auth" {
-                auth = container "Service Auth" "Compte, JWT et autres sécurité, favoris, etc." "Python 3.12, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Service,Evenements"
-                authDb = container "Base Auth" "Tables users, favorites et video_refs (copie alimentée par les événements)." "MariaDB 11" "Database"
+                auth = container "Service Auth" "Compte, JWT et autres sécurité, favoris, etc." "Python, FastAPI, SQLAlchemy, PyJWT EdDSA, aio-pika" "Service,Evenements"
+                authDb = container "Base Auth" "Tables users, favorites et video_refs (copie alimentée par les événements)." "MariaDB" "Database"
             }
             group "Catalog" {
-                catalog = container "Service Catalog" "Métadonnées, recherche et miniatures ; valide les vidéos." "Python 3.12, FastAPI, SQLAlchemy, aio-pika" "Service,Evenements"
-                catalogDb = container "Base Catalog" "Stockages des vidéos, minatures et tags." "MariaDB 11" "Database"
+                catalog = container "Service Catalog" "Métadonnées, recherche et miniatures ; valide les vidéos." "Python, FastAPI, SQLAlchemy, aio-pika" "Service,Evenements"
+                catalogDb = container "Base Catalog" "Stockages des vidéos, minatures et tags." "MariaDB" "Database"
             }
             group "Média" {
-                media = container "Service Média" "Gère l'upload, le réencodag en HLS 360p et 720p, publie et gère le flux HLS." "Python 3.12, FastAPI, ffmpeg, aio-pika" "Service,Evenements"
+                media = container "Service Média" "Gère l'upload, le réencodag en HLS 360p et 720p, publie et gère le flux HLS." "Python, FastAPI, ffmpeg, aio-pika" "Service,Evenements"
                 videoStore = container "Stockage vidéo" "Dossiers HLS (playlists et segments), privés au Service Média (partagés seulement entre ses réplicas)." "Volume privé (PVC)" "Storage"
             }
-            broker = container "MOM" "Le bus de messages" "RabbitMQ 3 (AMQP 0-9-1)" "Broker,Nouveau,Evenements"
-            cache = container "Cache de la passerelle" "Copies à durée courte (TTL) des lectures publiques du catalogue." "Redis 7" "Nouveau,Cache,NonImplemente"
+            broker = container "MOM" "Le bus de messages" "RabbitMQ (AMQP)" "Broker,Nouveau,Evenements"
+            cache = container "Cache de la passerelle" "Copies à durée courte (TTL) des lectures publiques du catalogue." "Redis" "Nouveau,Cache,NonImplemente"
         }
 
         // Personnes -> SPA
@@ -127,14 +127,14 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
         prod = deploymentEnvironment "Production" {
             cluster = deploymentNode "Cluster Kubernetes" "Cluster de production. Les Services Kubernetes sont de type ClusterIP, sauf celui de Traefik (LoadBalancer), seule entrée externe." "Kubernetes" {
                 obs = deploymentNode "observability" "Namespace d'observabilité : métriques, journaux et traces, séparé de l'application." "Namespace" {
-                    logstash = infrastructureNode "Logstash" "Consomme les logs des services, les formatte et les envoie à Elasticsearch." "Logstash 8" "Observability,NonImplemente"
-                    elastic = infrastructureNode "Elasticsearch" "Index des logs : permet la recherche par service, niveau et date." "Elasticsearch 8" "Observability,Index,NonImplemente"
+                    logstash = infrastructureNode "Logstash" "Consomme les logs des services, les formatte et les envoie à Elasticsearch." "Logstash" "Observability,NonImplemente"
+                    elastic = infrastructureNode "Elasticsearch" "Index des logs : permet la recherche par service, niveau et date." "Elasticsearch" "Observability,Index,NonImplemente"
                     grafana = infrastructureNode "Grafana" "Tableaux de bord des métriques Prometheus. Non implémentés : journaux Elasticsearch, traces Tempo, alertes sur basé sur les métriques." "Grafana" "Observability"
                     prometheus = infrastructureNode "Prometheus" "Collecte les métriques des services, de Traefik et de RabbitMQ (pull)." "Prometheus" "Observability"
                     tempo = infrastructureNode "Tempo" "Garde les traces distribuées envoyées avec OpenTelemetry par l'API gateway." "Tempo" "Observability,NonImplemente"
                 }
                 ns = deploymentNode "stream321" "Namespace de l'application." "Namespace" {
-                    ingress = infrastructureNode "Traefik" "Proxy inverse et répartiteur de charge." "Traefik 3"
+                    ingress = infrastructureNode "Traefik" "Proxy inverse et répartiteur de charge." "Traefik"
                     redisPod = containerInstance cache
                     spaPod = containerInstance spa
                     gatewayPod = containerInstance gateway
