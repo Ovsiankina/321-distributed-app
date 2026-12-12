@@ -47,7 +47,7 @@
 // Vue tobe-k8s seulement : Traefik et la pile d'observabilité sont des outils
 // de la plateforme, pas des conteneurs C4 de Stream321 (comme Kubernetes). Ce
 // sont des nœuds de déploiement, absents des vues C1 et C2.
-//   Traefik  : proxy inverse et répartiteur de charge, 2 réplicas. Son Service
+//   Traefik  : proxy inverse et répartiteur de charge. Son Service
 //              LoadBalancer est la seule entrée externe ; tous les autres
 //              Services restent ClusterIP. La passerelle garde les tâches
 //              applicatives (JWT, routage /api/v2 ; cours 01, p.14).
@@ -148,21 +148,18 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
                 ns = deploymentNode "stream321" "Namespace de l'application. Chaque Deployment et StatefulSet est exposé par un Service ClusterIP." "Namespace" {
                     config = infrastructureNode "ConfigMap stream321-config" "URL des services par le DNS du cluster (ex. http://catalog:8002) et réglages JWT de la passerelle." "ConfigMap"
                     secret = infrastructureNode "Secret stream321-secrets" "Clés JWT Ed25519, identifiants des bases MariaDB et de RabbitMQ." "Secret"
-                    ingress = infrastructureNode "Traefik" "Proxy inverse et répartiteur de charge : seule entrée externe (Service LoadBalancer), termine TLS." "Traefik 3, Ingress Controller, 2 réplicas"
+                    ingress = infrastructureNode "Traefik" "Proxy inverse et répartiteur de charge : seule entrée externe (Service LoadBalancer), termine TLS." "Traefik 3, Ingress Controller"
                     redisDep = deploymentNode "redis" "Non implémenté. Cache jetable : aucun PVC." "Deployment" {
                         redisPod = containerInstance cache
                     }
                     spaDep = deploymentNode "spa" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
-                        instances 2
                         spaPod = containerInstance spa
                     }
                     gatewayDep = deploymentNode "gateway" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
-                        instances 2
                         gatewayPod = containerInstance gateway
                     }
                     svcAuth = deploymentNode "Auth" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
                         authDep = deploymentNode "auth" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
-                            instances 2
                             authPod = containerInstance auth
                         }
                         authDbSts = deploymentNode "auth-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
@@ -172,7 +169,6 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
                     }
                     svcCatalog = deploymentNode "Catalog" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
                         catalogDep = deploymentNode "catalog" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
-                            instances 2
                             catalogPod = containerInstance catalog
                         }
                         catalogDbSts = deploymentNode "catalog-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
@@ -181,8 +177,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
                         }
                     }
                     svcMedia = deploymentNode "Média" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
-                        mediaDep = deploymentNode "media" "Deux réplicas qui partagent le PVC media-videos, sondes readiness et liveness sur /health." "Deployment" {
-                            instances 2
+                        mediaDep = deploymentNode "media" "Ses réplicas partagent le PVC media-videos, sondes readiness et liveness sur /health." "Deployment" {
                             streamingPod = containerInstance media
                         }
                         mediaPvc = deploymentNode "media-videos" "Volume privé du Service Média, monté uniquement par le Deployment media." "PVC ReadWriteMany" {
