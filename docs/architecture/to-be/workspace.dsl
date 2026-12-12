@@ -109,7 +109,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
         // Passerelle -> services (requêtes synchrones)
         gateway -> auth "Route /api/v2/auth (comptes, favoris)" "JSON/HTTP"
         gateway -> catalog "Route /api/v2/catalog (lecture publique)" "JSON/HTTP"
-        gateway -> media "Route /api/v2/upload/videos (JWT requis) et /api/v2/stream/{id}/... (playlists et segments HLS)" "HTTP (multipart, HLS)"
+        gateway -> media "Route /api/v2/upload/videos et /api/v2/stream" "HTTP (multipart, HLS)"
 
         // Passerelle -> son cache (non implémenté)
         gateway -> cache "Lit et écrit les réponses en cache" "RESP" "NonImplemente"
@@ -120,73 +120,41 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
         media -> videoStore "Écrit et lit les fichiers HLS" "Système de fichiers"
 
         // Services -> bus de messages (asynchrone, publication/abonnement)
-        media -> broker "Publie video.uploaded (et ses journaux, non implémenté) ; consomme video.rejected" "AMQP" "Async"
-        catalog -> broker "Consomme video.uploaded ; publie video.published, video.removed, video.rejected (et ses journaux, non implémenté)" "AMQP" "Async"
-        auth -> broker "Consomme video.published et video.removed (publie ses journaux, non implémenté)" "AMQP" "Async"
+        media -> broker "Publie : vidéo envoyée. Reçoit : vidéo refusée." "AMQP" "Async"
+        catalog -> broker "Reçoit : vidéo envoyée. Publie : vidéo publiée, retirée ou refusée." "AMQP" "Async"
+        auth -> broker "Reçoit : vidéo publiée ou retirée (favoris)." "AMQP" "Async"
 
         prod = deploymentEnvironment "Production" {
             cluster = deploymentNode "Cluster Kubernetes" "Cluster de production. Les Services Kubernetes sont de type ClusterIP, sauf celui de Traefik (LoadBalancer), seule entrée externe." "Kubernetes" {
                 obs = deploymentNode "observability" "Namespace d'observabilité : métriques, journaux et traces, séparé de l'application." "Namespace" {
-                    logstashDep = deploymentNode "logstash" "Pod sans état." "Deployment" {
-                        logstash = infrastructureNode "Logstash" "Consomme les logs des services, les formatte et les envoie à Elasticsearch." "Logstash 8" "Observability,NonImplemente"
-                    }
-                    elasticSts = deploymentNode "elasticsearch" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        elastic = infrastructureNode "Elasticsearch" "Index des logs : permet la recherche par service, niveau et date." "Elasticsearch 8" "Observability,Index,NonImplemente"
-                    }
-                    grafanaDep = deploymentNode "grafana" "Pod sans état : sources et tableaux de bord fournis par fichiers de configuration." "Deployment" {
-                        grafana = infrastructureNode "Grafana" "Tableaux de bord des métriques Prometheus. Non implémentés : journaux Elasticsearch, traces Tempo, alertes sur basé sur les métriques." "Grafana" "Observability"
-                    }
-                    prometheusSts = deploymentNode "prometheus" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        prometheus = infrastructureNode "Prometheus" "Collecte les métriques des pods, de Traefik et de RabbitMQ (pull)." "Prometheus" "Observability"
-                    }
-                    tempoSts = deploymentNode "tempo" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        tempo = infrastructureNode "Tempo" "Garde les traces distribuées envoyées avec OpenTelemetry par l'API gateway." "Tempo" "Observability,NonImplemente"
-                    }
+                    logstash = infrastructureNode "Logstash" "Consomme les logs des services, les formatte et les envoie à Elasticsearch." "Logstash 8" "Observability,NonImplemente"
+                    elastic = infrastructureNode "Elasticsearch" "Index des logs : permet la recherche par service, niveau et date." "Elasticsearch 8" "Observability,Index,NonImplemente"
+                    grafana = infrastructureNode "Grafana" "Tableaux de bord des métriques Prometheus. Non implémentés : journaux Elasticsearch, traces Tempo, alertes sur basé sur les métriques." "Grafana" "Observability"
+                    prometheus = infrastructureNode "Prometheus" "Collecte les métriques des services, de Traefik et de RabbitMQ (pull)." "Prometheus" "Observability"
+                    tempo = infrastructureNode "Tempo" "Garde les traces distribuées envoyées avec OpenTelemetry par l'API gateway." "Tempo" "Observability,NonImplemente"
                 }
-                ns = deploymentNode "stream321" "Namespace de l'application. Chaque Deployment et StatefulSet est exposé par un Service ClusterIP." "Namespace" {
-                    ingress = infrastructureNode "Traefik" "Proxy inverse et répartiteur de charge." "Traefik 3, Ingress Controller"
-                    redisDep = deploymentNode "redis" "Non implémenté. Cache jetable : aucun PVC." "Deployment" {
-                        redisPod = containerInstance cache
+                ns = deploymentNode "stream321" "Namespace de l'application." "Namespace" {
+                    ingress = infrastructureNode "Traefik" "Proxy inverse et répartiteur de charge." "Traefik 3"
+                    redisPod = containerInstance cache
+                    spaPod = containerInstance spa
+                    gatewayPod = containerInstance gateway
+                    svcAuth = deploymentNode "Auth" "Le service et sa base." "Microservice" {
+                        authPod = containerInstance auth
+                        authDbPod = containerInstance authDb
                     }
-                    spaDep = deploymentNode "spa" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
-                        spaPod = containerInstance spa
+                    svcCatalog = deploymentNode "Catalog" "Le service et sa base." "Microservice" {
+                        catalogPod = containerInstance catalog
+                        catalogDbPod = containerInstance catalogDb
                     }
-                    gatewayDep = deploymentNode "gateway" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
-                        gatewayPod = containerInstance gateway
+                    svcMedia = deploymentNode "Média" "Le service et son stockage vidéo." "Microservice" {
+                        streamingPod = containerInstance media
+                        mediaVol = containerInstance videoStore
                     }
-                    svcAuth = deploymentNode "Auth" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
-                        authDep = deploymentNode "auth" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
-                            authPod = containerInstance auth
-                        }
-                        authDbSts = deploymentNode "auth-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                            instances 1
-                            authDbPod = containerInstance authDb
-                        }
-                    }
-                    svcCatalog = deploymentNode "Catalog" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
-                        catalogDep = deploymentNode "catalog" "Pods sans état, sondes readiness et liveness sur /health." "Deployment" {
-                            catalogPod = containerInstance catalog
-                        }
-                        catalogDbSts = deploymentNode "catalog-db" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                            instances 1
-                            catalogDbPod = containerInstance catalogDb
-                        }
-                    }
-                    svcMedia = deploymentNode "Média" "Regroupement logique, pas un objet Kubernetes : le service et son stockage." "Microservice" {
-                        mediaDep = deploymentNode "media" "Ses réplicas partagent le PVC media-videos, sondes readiness et liveness sur /health." "Deployment" {
-                            streamingPod = containerInstance media
-                        }
-                        mediaPvc = deploymentNode "media-videos" "Volume privé du Service Média, monté uniquement par le Deployment media." "PVC ReadWriteMany" {
-                            mediaVol = containerInstance videoStore
-                        }
-                    }
-                    rabbitSts = deploymentNode "rabbitmq" "StatefulSet avec son PersistentVolumeClaim." "StatefulSet + PVC" {
-                        instances 1
-                        brokerPod = containerInstance broker
-                    }
+                    brokerPod = containerInstance broker
                 }
             }
-            ingress -> spaPod "Route / vers la SPA" "HTTP"
+            ingress -> spaPod "Route / vers la web app" "HTTP"
+            spaPod -> ingress "Appelle l'API /api/v2 depuis le navigateur" "JSON/HTTPS"
             ingress -> gatewayPod "Route /api vers l'API gateway" "HTTP"
             logstash -> brokerPod "Lit les logs" "AMQP" "Async,NonImplemente"
             logstash -> elastic "Indexe les logs" "HTTPS" "NonImplemente"
@@ -239,19 +207,22 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
 
         deployment stream321 "Production" "tobe-k8s" "Déploiement Kubernetes de Stream321 (cible)" {
             title "Stream321 - déploiement Kubernetes (Production)"
-            subtitle "Namespace stream321 : Deployments sans état (sondes /health), StatefulSets avec PVC, Services ClusterIP ; Traefik est la seule entrée. Namespace observability : Prometheus et Grafana pour les métriques ; non implémentés : Logstash et Elasticsearch (journaux du bus), Tempo (traces OpenTelemetry), alertes Grafana sur seuils."
+            subtitle "Namespace stream321 : l'application ; Traefik est la seule entrée. Namespace observability : Prometheus et Grafana pour les métriques ; non implémentés : Logstash et Elasticsearch (journaux du bus), Tempo (traces OpenTelemetry), alertes Grafana sur seuils."
             include *
-            maxCrossings 0
+            exclude "spaPod -> gatewayPod"
+            maxCrossings 1
             labelWidth 20
-            at ingress 1510 1970
-            at spaPod 790 1960
+            at ingress 1200 1970
+            at spaPod 1200 2370
+            anchor spaPod -> ingress from top 25 to bottom 25
+            anchor ingress -> spaPod from bottom 75 to top 75
             at gatewayPod 1200 1640
             at authDbPod 370 960
             at authPod 570 1260
             at catalogPod 1200 1260
             at streamingPod 1830 1260
-            at catalogDbPod 1020 960
-            at mediaVol 1650 970
+            at catalogDbPod 1000 960
+            at mediaVol 1630 960
             at brokerPod 1250 600
             at redisPod 20 1640
             at logstash 2440 600
@@ -264,6 +235,7 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             size gatewayPod 1600 160
             size brokerPod 1500 140
             line gatewayPod -> streamingPod position 41
+            line gatewayPod -> tempo position 44
             anchor logstash -> brokerPod from left to right
             anchor logstash -> elastic from bottom 90 to top 90
             anchor grafana -> elastic from top 90 to bottom 90
@@ -275,9 +247,12 @@ workspace "Stream321 - architecture cible" "Cible : microservices derrière une 
             via prometheus -> ingress 2440 1970
             at tempo 2840 1470
             anchor grafana -> tempo from right to top
+            anchor gatewayPod -> tempo from bottom 92
+            anchor authPod -> authDbPod from left to bottom
+            anchor catalogPod -> catalogDbPod from left to bottom
+            anchor streamingPod -> mediaVol from left to bottom
             via grafana -> tempo 2800 1300
-            anchor gatewayPod -> tempo from bottom 5 to bottom
-            via gatewayPod -> tempo 480 2160 2800 2160
+            via gatewayPod -> tempo 2540 1810 2840 1680
         }
 
         styles {
